@@ -144,7 +144,7 @@
         </header>
 
         <div class="actions-bar">
-            <button class="btn" onclick="openAboutBlankCloak()">🚀 Open Entire Catalog in about:blank</button>
+            <button class="btn" onclick="openAboutBlankCloak()">🚀 Open Catalog in about:blank</button>
             <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
             <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
         </div>
@@ -153,7 +153,7 @@
 
         <div class="game-grid" id="gameGrid">
             <script>
-                // Exact filename matching array
+                // Complete game directory array matching offline folder filenames
                 const games = [
                     "1-on-1-soccer", "1-on-1-tennis", "1.12", "1.5", "1.8", "10-minutes-till-dawn", "12-mini-battles", "1v1.lol",
                     "2048-cupcakes", "2048", "3Dflight--simulator", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev", "agar-io-lite",
@@ -207,7 +207,7 @@
                     grid.innerHTML += `
                         <div class="game-card">
                             <span class="game-title">${displayName}</span>
-                            <button class="play-btn" onclick="launchGame('offline/${game}.html')">Play</button>
+                            <button class="play-btn" onclick="launchGame('offline/${game}.html', '${displayName}')">Play</button>
                         </div>
                     `;
                 });
@@ -216,16 +216,8 @@
     </div>
 
     <script>
-        function filterGames() {
-            let input = document.getElementById('searchInput').value.toLowerCase();
-            let cards = document.getElementsByClassName('game-card');
-            for (let i = 0; i < cards.length; i++) {
-                let title = cards[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
-                cards[i].style.display = title.includes(input) ? "flex" : "none";
-            }
-        }
-
-        function openAboutBlankCloak() {
+        // Auto-open catalog in about:blank on load
+        function autoOpenBlank() {
             let win = window.open('about:blank', '_blank');
             if (win) {
                 win.document.open();
@@ -245,12 +237,24 @@
                     </html>
                 `);
                 win.document.close();
-            } else {
-                alert("Pop-up blocked! Please allow pop-ups for this site.");
             }
         }
 
-        function launchGame(gamePath) {
+        function openAboutBlankCloak() {
+            autoOpenBlank();
+        }
+
+        function filterGames() {
+            let input = document.getElementById('searchInput').value.toLowerCase();
+            let cards = document.getElementsByClassName('game-card');
+            for (let i = 0; i < cards.length; i++) {
+                let title = cards[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
+                cards[i].style.display = title.includes(input) ? "flex" : "none";
+            }
+        }
+
+        // Launch game with a floating back arrow overlay injected into the about:blank window
+        function launchGame(gamePath, gameTitle) {
             let gameWindow = window.open('about:blank', '_blank');
             if (gameWindow) {
                 fetch(gamePath)
@@ -260,7 +264,48 @@
                     })
                     .then(htmlContent => {
                         gameWindow.document.open();
-                        gameWindow.document.write(htmlContent);
+                        gameWindow.document.write(`
+                            <!DOCTYPE html>
+                            <html>
+                            <head>
+                                <title>${gameTitle}</title>
+                                <style>
+                                    /* Floating back arrow overlay styling */
+                                    .back-btn-overlay {
+                                        position: fixed;
+                                        top: 10px;
+                                        left: 10px;
+                                        z-index: 999999;
+                                        background-color: rgba(15, 17, 26, 0.8);
+                                        color: white;
+                                        border: 1px solid #6366f1;
+                                        padding: 8px 14px;
+                                        border-radius: 6px;
+                                        cursor: pointer;
+                                        font-family: sans-serif;
+                                        font-size: 0.9rem;
+                                        font-weight: bold;
+                                        display: flex;
+                                        align-items: center;
+                                        gap: 6px;
+                                        backdrop-filter: blur(4px);
+                                        transition: background 0.2s, transform 0.1s;
+                                        box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+                                    }
+                                    .back-btn-overlay:hover {
+                                        background-color: #6366f1;
+                                        transform: scale(1.05);
+                                    }
+                                </style>
+                            </head>
+                            <body style="margin:0; padding:0; overflow:hidden;">
+                                <button class="back-btn-overlay" onclick="window.location.href='${window.location.href}'">
+                                    &#8592; Back to Catalog
+                                </button>
+                                ${htmlContent}
+                            </body>
+                            </html>
+                        `);
                         gameWindow.document.close();
                     })
                     .catch(error => {
@@ -273,6 +318,7 @@
             }
         }
 
+        // Handle user uploaded .html game with the same back button overlay
         function handleFileUpload(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -283,7 +329,47 @@
                 let gameWindow = window.open('about:blank', '_blank');
                 if (gameWindow) {
                     gameWindow.document.open();
-                    gameWindow.document.write(htmlContent);
+                    gameWindow.document.write(`
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                            <title>Custom Game</title>
+                            <style>
+                                .back-btn-overlay {
+                                    position: fixed;
+                                    top: 10px;
+                                    left: 10px;
+                                    z-index: 999999;
+                                    background-color: rgba(15, 17, 26, 0.8);
+                                    color: white;
+                                    border: 1px solid #6366f1;
+                                    padding: 8px 14px;
+                                    border-radius: 6px;
+                                    cursor: pointer;
+                                    font-family: sans-serif;
+                                    font-size: 0.9rem;
+                                    font-weight: bold;
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 6px;
+                                    backdrop-filter: blur(4px);
+                                    transition: background 0.2s, transform 0.1s;
+                                    box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+                                }
+                                .back-btn-overlay:hover {
+                                    background-color: #6366f1;
+                                    transform: scale(1.05);
+                                }
+                            </style>
+                        </head>
+                        <body style="margin:0; padding:0; overflow:hidden;">
+                            <button class="back-btn-overlay" onclick="window.location.href='${window.location.href}'">
+                                &#8592; Back to Catalog
+                            </button>
+                            ${htmlContent}
+                        </body>
+                        </html>
+                    `);
                     gameWindow.document.close();
                 } else {
                     alert("Pop-up blocked! Please allow pop-ups for this site.");
@@ -292,6 +378,10 @@
             reader.readAsText(file);
             event.target.value = '';
         }
+
+        window.onload = function() {
+            autoOpenBlank();
+        };
     </script>
 </body>
 </html>
