@@ -67,6 +67,7 @@
             display: inline-flex;
             align-items: center;
             gap: 8px;
+            transition: background 0.2s;
         }
         .upload-label:hover {
             background-color: #334155;
@@ -139,7 +140,7 @@
             position: fixed;
             top: 12px;
             left: 12px;
-            z-index: 999999;
+            z-index: 2147483647;
             width: 14px;
             height: 14px;
             background-color: #3b82f6;
@@ -251,6 +252,9 @@
             "wrestle-bros", "zombie-rush"
         ];
 
+        // Capture base directory URL so relative paths inside games still resolve properly
+        const baseOfflineUrl = new URL('offline/', window.location.href).href;
+
         function renderGrid(containerId = 'gameGrid') {
             const grid = document.getElementById(containerId);
             if (!grid) return;
@@ -274,6 +278,46 @@
                 cards[i].style.display = title.includes(input) ? "flex" : "none";
             }
         }
+
+        // Helper to inject raw HTML into a local Blob iframe so it never routes through GitHub Pages URLs
+        function renderRawHtmlInContainer(targetDoc, rawHtml, backCallbackName) {
+            // Inject a <base> tag so any internal scripts/assets in the game still work
+            let processedHtml = rawHtml;
+            if (!processedHtml.includes('<base')) {
+                if (processedHtml.includes('<head>')) {
+                    processedHtml = processedHtml.replace('<head>', `<head><base href="${baseOfflineUrl}">`);
+                } else {
+                    processedHtml = `<base href="${baseOfflineUrl}">` + processedHtml;
+                }
+            }
+
+            const blob = new Blob([processedHtml], { type: 'text/html' });
+            const blobUrl = URL.createObjectURL(blob);
+
+            targetDoc.getElementById('app').innerHTML = `
+                <div class="expanding-back-btn" onclick="${backCallbackName}()">
+                    <span class="back-icon">&#8592;</span>
+                    <span class="back-text">Back to Catalog</span>
+                </div>
+                <iframe src="${blobUrl}" style="position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; z-index:99998; background:#000;"></iframe>
+            `;
+        }
+
+        // Fetch game file directly from main origin and render as local Blob inside about:blank
+        window.fetchAndRenderForBlank = function(gamePath, blankWin) {
+            fetch(gamePath)
+                .then(res => {
+                    if (!res.ok) throw new Error('Game file not found: ' + gamePath);
+                    return res.text();
+                })
+                .then(htmlContent => {
+                    renderRawHtmlInContainer(blankWin.document, htmlContent, 'returnToCatalog');
+                })
+                .catch(err => {
+                    alert("Could not load game file. Make sure '" + gamePath + "' is in your offline folder!");
+                    console.error(err);
+                });
+        };
 
         function autoOpenBlank() {
             let win = window.open('about:blank', '_blank');
@@ -299,17 +343,36 @@
                             header { text-align: center; margin-bottom: 25px; border-bottom: 1px solid #2d3748; padding-bottom: 15px; }
                             h1 { margin: 0 0 5px 0; font-size: 2rem; color: #fff; }
                             p.subtitle { color: #a0aec0; margin: 0; font-size: 1rem; }
+                            .actions-bar { display: flex; gap: 15px; margin-bottom: 25px; flex-wrap: wrap; justify-content: center; }
+                            .upload-label {
+                                background-color: #1e293b;
+                                border: 2px dashed #6366f1;
+                                color: #cbd5e1;
+                                padding: 8px 16px;
+                                border-radius: 6px;
+                                cursor: pointer;
+                                font-weight: bold;
+                                display: inline-flex;
+                                align-items: center;
+                                gap: 8px;
+                                transition: background 0.2s;
+                            }
+                            .upload-label:hover { background-color: #334155; }
+                            #blankFileInput { display: none; }
                             #blankSearchInput { width: 100%; padding: 12px 18px; font-size: 1rem; background-color: #1e293b; border: 1px solid #334155; border-radius: 8px; color: white; outline: none; box-sizing: border-box; margin-bottom: 25px; }
+                            #blankSearchInput:focus { border-color: #6366f1; }
                             .game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-                            .game-card { background: #1e293b; padding: 12px 16px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #283548; }
+                            .game-card { background: #1e293b; padding: 12px 16px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #283548; transition: transform 0.1s, border-color 0.1s; }
+                            .game-card:hover { transform: translateY(-2px); border-color: #6366f1; }
                             .game-title { font-size: 0.95rem; font-weight: 500; text-transform: capitalize; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 10px; }
                             .play-btn { background-color: #4f46e5; color: white; border: none; padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 0.85rem; font-weight: bold; flex-shrink: 0; }
+                            .play-btn:hover { background-color: #4338ca; }
                             
                             .expanding-back-btn {
                                 position: fixed;
                                 top: 12px;
                                 left: 12px;
-                                z-index: 999999;
+                                z-index: 2147483647;
                                 width: 14px;
                                 height: 14px;
                                 background-color: #3b82f6;
@@ -335,22 +398,26 @@
                         </style>
                     </head>
                     <body>
-                        <div id="app" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
-                            <div class="container">
-                                <header>
-                                    <h1>Game Directory</h1>
-                                    <p class="subtitle">Complete list of available titles</p>
-                                </header>
-                                <input type="text" id="blankSearchInput" placeholder="Search games..." onkeyup="filterBlankGames()">
-                                <div class="game-grid" id="blankGameGrid"></div>
-                            </div>
-                        </div>
+                        <div id="app" style="width: 100%; display: flex; flex-direction: column; align-items: center;"></div>
                         <script>
                             const subGames = ${JSON.stringify(games)};
-                            const grid = document.getElementById('blankGameGrid');
 
-                            function renderSubGrid() {
-                                grid.innerHTML = '';
+                            function renderBlankCatalog() {
+                                document.getElementById('app').innerHTML = \`
+                                    <div class="container">
+                                        <header>
+                                            <h1>Game Directory</h1>
+                                            <p class="subtitle">Complete list of available titles</p>
+                                        </header>
+                                        <div class="actions-bar">
+                                            <label for="blankFileInput" class="upload-label">📁 Upload Custom .html Game</label>
+                                            <input type="file" id="blankFileInput" accept=".html" onchange="handleBlankFileUpload(event)">
+                                        </div>
+                                        <input type="text" id="blankSearchInput" placeholder="Search games..." onkeyup="filterBlankGames()">
+                                        <div class="game-grid" id="blankGameGrid"></div>
+                                    </div>
+                                \`;
+                                const grid = document.getElementById('blankGameGrid');
                                 subGames.forEach(game => {
                                     let displayName = game.replace(/-/g, ' ').replace(/\\b\\w/g, l => l.toUpperCase());
                                     grid.innerHTML += \`
@@ -361,11 +428,10 @@
                                     \`;
                                 });
                             }
-                            renderSubGrid();
 
                             function filterBlankGames() {
                                 let input = document.getElementById('blankSearchInput').value.toLowerCase();
-                                let cards = grid.getElementsByClassName('game-card');
+                                let cards = document.getElementById('blankGameGrid').getElementsByClassName('game-card');
                                 for (let i = 0; i < cards.length; i++) {
                                     let title = cards[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
                                     cards[i].style.display = title.includes(input) ? "flex" : "none";
@@ -373,38 +439,40 @@
                             }
 
                             function launchBlankGame(gamePath) {
-                                let absoluteGameUrl = new URL(gamePath, window.location.href).href;
-                                document.getElementById('app').innerHTML = \`
-                                    <div class="expanding-back-btn" onclick="returnToCatalog()">
-                                        <span class="back-icon">&#8592;</span>
-                                        <span class="back-text">Back to Catalog</span>
-                                    </div>
-                                    <iframe src="\${absoluteGameUrl}" style="position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; z-index:99998;"></iframe>
-                                \`;
+                                if (window.opener && !window.opener.closed) {
+                                    window.opener.fetchAndRenderForBlank(gamePath, window);
+                                } else {
+                                    alert("Main catalog tab was closed! Please reopen the main page to load catalog games.");
+                                }
+                            }
+
+                            function handleBlankFileUpload(event) {
+                                const file = event.target.files[0];
+                                if (!file) return;
+
+                                const reader = new FileReader();
+                                reader.onload = function(e) {
+                                    const htmlContent = e.target.result;
+                                    const blob = new Blob([htmlContent], { type: 'text/html' });
+                                    const blobUrl = URL.createObjectURL(blob);
+
+                                    document.getElementById('app').innerHTML = \`
+                                        <div class="expanding-back-btn" onclick="returnToCatalog()">
+                                            <span class="back-icon">&#8592;</span>
+                                            <span class="back-text">Back to Catalog</span>
+                                        </div>
+                                        <iframe src="\${blobUrl}" style="position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; z-index:99998; background:#000;"></iframe>
+                                    \`;
+                                };
+                                reader.readAsText(file);
                             }
 
                             function returnToCatalog() {
-                                document.getElementById('app').innerHTML = \`
-                                    <div class="container">
-                                        <header>
-                                            <h1>Game Directory</h1>
-                                            <p class="subtitle">Complete list of available titles</p>
-                                        </header>
-                                        <input type="text" id="blankSearchInput" placeholder="Search games..." onkeyup="filterBlankGames()">
-                                        <div class="game-grid" id="blankGameGrid"></div>
-                                    </div>
-                                \`;
-                                const newGrid = document.getElementById('blankGameGrid');
-                                subGames.forEach(game => {
-                                    let displayName = game.replace(/-/g, ' ').replace(/\\b\\w/g, l => l.toUpperCase());
-                                    newGrid.innerHTML += \`
-                                        <div class="game-card">
-                                            <span class="game-title">\${displayName}</span>
-                                            <button class="play-btn" onclick="launchBlankGame('offline/\${game}.html')">Play</button>
-                                        </div>
-                                    \`;
-                                });
+                                renderBlankCatalog();
                             }
+
+                            // Initial render
+                            renderBlankCatalog();
                         <\/script>
                     </body>
                     </html>
@@ -417,15 +485,20 @@
             autoOpenBlank();
         }
 
+        // Launch game on the main page via local Blob URL (no GitHub Pages iframe routing)
         function launchGame(gamePath) {
-            let absoluteGameUrl = new URL(gamePath, window.location.href).href;
-            document.getElementById('app').innerHTML = `
-                <div class="expanding-back-btn" onclick="returnToMainCatalog()">
-                    <span class="back-icon">&#8592;</span>
-                    <span class="back-text">Back to Catalog</span>
-                </div>
-                <iframe src="${absoluteGameUrl}" style="position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; z-index:99998;"></iframe>
-            `;
+            fetch(gamePath)
+                .then(res => {
+                    if (!res.ok) throw new Error('Game file not found: ' + gamePath);
+                    return res.text();
+                })
+                .then(htmlContent => {
+                    renderRawHtmlInContainer(document, htmlContent, 'returnToMainCatalog');
+                })
+                .catch(err => {
+                    alert("Could not load game file. Make sure '" + gamePath + "' is in your offline folder!");
+                    console.error(err);
+                });
         }
 
         function returnToMainCatalog() {
@@ -462,7 +535,7 @@
                         <span class="back-icon">&#8592;</span>
                         <span class="back-text">Back to Catalog</span>
                     </div>
-                    <iframe src="${blobUrl}" style="position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; z-index:99998;"></iframe>
+                    <iframe src="${blobUrl}" style="position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; z-index:99998; background:#000;"></iframe>
                 `;
             };
             reader.readAsText(file);
