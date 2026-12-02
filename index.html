@@ -3,157 +3,253 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Offline Game Catalog & Uploader</title>
+    <title>Game Directory - Complete List</title>
     <style>
         body {
-            font-family: Arial, sans-serif;
-            background-color: #12121c;
-            color: #fff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #0f111a;
+            color: #e2e8f0;
             margin: 0;
             padding: 30px;
             display: flex;
             flex-direction: column;
             align-items: center;
         }
-        h1 {
-            margin-bottom: 10px;
-        }
-        p {
-            color: #a0a0b0;
-            margin-bottom: 25px;
-        }
-        .upload-box {
-            background-color: #1e1e2f;
-            border: 2px dashed #4e44ce;
-            padding: 15px;
-            border-radius: 8px;
-            text-align: center;
+        .container {
             width: 100%;
-            max-width: 600px;
+            max-width: 900px;
+        }
+        header {
+            text-align: center;
             margin-bottom: 25px;
-            box-sizing: border-box;
+            border-bottom: 1px solid #2d3748;
+            padding-bottom: 15px;
         }
-        .upload-box input[type="file"] {
-            display: none;
+        h1 {
+            margin: 0 0 5px 0;
+            font-size: 2rem;
+            color: #fff;
         }
-        .upload-label {
-            background-color: #4e44ce;
+        p.subtitle {
+            color: #a0aec0;
+            margin: 0;
+            font-size: 1rem;
+        }
+        .actions-bar {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 25px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        .btn {
+            background-color: #6366f1;
             color: white;
+            border: none;
             padding: 10px 20px;
-            border-radius: 5px;
+            border-radius: 6px;
             cursor: pointer;
             font-weight: bold;
-            display: inline-block;
+            font-size: 0.95rem;
             transition: background 0.2s;
         }
-        .upload-label:hover {
-            background-color: #6c63ff;
+        .btn:hover {
+            background-color: #4f46e5;
         }
-        .search-container {
-            width: 100%;
-            max-width: 600px;
-            margin-bottom: 20px;
+        .upload-label {
+            background-color: #1e293b;
+            border: 2px dashed #6366f1;
+            color: #cbd5e1;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .upload-label:hover {
+            background-color: #334155;
+        }
+        #fileInput {
+            display: none;
         }
         #searchInput {
             width: 100%;
             padding: 12px 18px;
             font-size: 1rem;
-            background-color: #1e1e2f;
-            border: 2px solid #2a2a40;
+            background-color: #1e293b;
+            border: 1px solid #334155;
             border-radius: 8px;
             color: white;
             outline: none;
             box-sizing: border-box;
+            margin-bottom: 25px;
             transition: border-color 0.2s;
         }
         #searchInput:focus {
-            border-color: #6c63ff;
+            border-color: #6366f1;
         }
-        .game-list {
-            list-style: none;
-            padding: 0;
-            width: 100%;
-            max-width: 600px;
+        .game-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 12px;
         }
-        .game-item {
-            background: #1e1e2f;
-            margin-bottom: 12px;
-            padding: 14px 20px;
+        .game-card {
+            background: #1e293b;
+            padding: 12px 16px;
             border-radius: 8px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            border: 1px solid #283548;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            transition: transform 0.1s, border-color 0.1s;
+        }
+        .game-card:hover {
+            transform: translateY(-2px);
+            border-color: #6366f1;
         }
         .game-title {
-            font-size: 1.1rem;
+            font-size: 0.95rem;
+            font-weight: 500;
             text-transform: capitalize;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            margin-right: 10px;
         }
-        button {
-            background-color: #4e44ce;
+        .play-btn {
+            background-color: #4f46e5;
             color: white;
             border: none;
-            padding: 8px 16px;
-            border-radius: 5px;
+            padding: 6px 14px;
+            border-radius: 4px;
             cursor: pointer;
+            font-size: 0.85rem;
             font-weight: bold;
-            transition: background 0.2s;
+            flex-shrink: 0;
         }
-        button:hover {
-            background-color: #6c63ff;
+        .play-btn:hover {
+            background-color: #4338ca;
         }
     </style>
 </head>
 <body>
 
-    <h1>🎮 Offline Game Catalog</h1>
-    <p>Search games, launch them into an about:blank window, or upload your own .html game!</p>
+    <div class="container">
+        <header>
+            <h1>Game Directory</h1>
+            <p class="subtitle">Complete list of available titles[cite: 1]</p>
+        </header>
 
-    <!-- Custom File Uploader -->
-    <div class="upload-box">
-        <p style="margin-top: 0; color: #fff;">Have your own external game file?</p>
-        <label for="fileInput" class="upload-label">📁 Upload & Play .html File</label>
-        <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
+        <div class="actions-bar">
+            <button class="btn" onclick="openAboutBlankCloak()">🚀 Open Entire Catalog in about:blank</button>
+            <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
+            <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
+        </div>
+
+        <input type="text" id="searchInput" placeholder="Search 300+ games..." onkeyup="filterGames()">
+
+        <div class="game-grid" id="gameGrid">
+            <script>
+                // Exact filename matching array
+                const games = [
+                    "1-on-1-soccer", "1-on-1-tennis", "1.12", "1.5", "1.8", "10-minutes-till-dawn", "12-mini-battles", "1v1.lol",
+                    "2048-cupcakes", "2048", "3Dflight--simulator", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev", "agar-io-lite",
+                    "age-of-war-2", "age-of-war", "ages-of-conflict", "among-us", "angry-birds-showdown", "angry-birds-space", "angry-birds",
+                    "awesome-tanks-2", "awesome-tanks", "backrooms", "bacon-may-die", "bad-ice-cream-2", "bad-ice-cream-3", "bad-ice-cream",
+                    "bad-parenting", "bad-piggies", "baldis-basics", "baseball-bros", "basket-bros", "basket-random", "basketball-legends",
+                    "basketball-stars", "bit-planes", "bitlife", "blocky-snakes", "bloons-TD-2", "bloons-TD-3", "bloons-TD-4", "bloons-TD-5",
+                    "bloons-TD", "bloxorz", "blumgi-racers", "blumgi-rocket", "bob-the-robber-2", "bob-the-robber-5", "bob-the-robber",
+                    "bouncy-motors", "bow-masters", "breaking-the-bank", "bubble-shooter", "candy-crush", "capybara-clicker", "car-drawing",
+                    "car-king-arena", "chess", "choppy-orc", "circloO-2", "circloO", "clash-of-vikings", "cleanup-io", "cluster-rush",
+                    "cookie-clicker", "crazy-cars", "crazy-cattle-3D", "crazy-crash-landing", "crazy-motorcycle", "crossy-road", "cut-the-rope",
+                    "dadish-2", "dadish-3", "dadish", "death-chase", "death-run-3D", "demolition-derby-crash-racing", "doodle-jump", "draw-climber",
+                    "dreadhead-parkour", "drift-boss", "drive-mad", "duck-life-2", "duck-life-3", "duck-life-4", "duck-life-5", "duck-life",
+                    "ducklings-io", "eagle-ride", "earn-to-die-2", "earn-to-die", "eggy-car", "elastic-face", "escape-road-2", "escape-road",
+                    "escaping-the-prison", "evil-glitch", "fancy-pants-adventure-2", "fancy-pants-adventure", "fireboy-and-watergirl-2",
+                    "fireboy-and-watergirl-3", "fireboy-and-watergirl-4", "fireboy-and-watergirl", "flappy-bird", "flood-runner-2",
+                    "flood-runner-3", "flood-runner-4", "fnaf-2", "fnaf-3", "fnaf-4", "fnaf", "football-bros", "football-legends",
+                    "free-rider-3", "fruit-ninja", "funny-battle-2", "funny-battle", "funny-mad-racing", "funny-shooter-2",
+                    "geometry-dash-lite", "geometry-dash", "geometry-vibes", "get-on-top", "getaway-shootout", "gladi-hoppers",
+                    "google-baseball", "google-dino", "granny-2", "granny", "guess-their-answer", "hanger-2", "happy-wheels",
+                    "helix-jump", "highway-traffic", "hill-climb-racing-lite", "hole-io", "house-of-hazards", "hover-racer-drive",
+                    "idle-breakout", "iron-snout", "jetpack-joyride", "johnny-trigger", "jumping-shell", "karate-bros", "kart-bros",
+                    "learn-to-fly-2", "learn-to-fly-3", "learn-to-fly-idle", "learn-to-fly", "level-devil", "madalin-stunt-cars-2",
+                    "melon-playground", "merge-round-racers", "minesweeper", "monkey", "monster", "moto", "moto-x3m-pool-party",
+                    "moto-x3m-spooky-land", "moto-x3m-winter", "moto-x3m", "noob-miner", "opposite-day", "ovo-2", "ovo-3-dimensions",
+                    "OVO", "pac-man", "papas-bakeria", "papas-burgeria", "papas-cheeseria", "papas-cupcakeria", "papas-donuteria",
+                    "papas-freezeria", "papas-hot-doggeria", "papas-pancakeria", "papas-pastaria", "papas-pizzeria", "papas-scooperia",
+                    "papas-sushiria", "papas-taco-mia", "papas-wingeria", "paperio-2", "parking-fury-2", "parking-fury-3", "parking-fury",
+                    "parking-school", "ping-pong-chaos", "picos", "pixel-speedrun", "plants-vs-zombies", "plonky", "polytrack",
+                    "poor-bunny", "pou", "ragdoll-archers", "ragdoll-hit", "ragdoll-soccer", "red-ball-4-vol-1", "red-ball-4-vol-2",
+                    "red-ball-4-vol-3", "retro-bowl-college", "retro-bowl", "retro-highway", "retro-ping-pong", "riddle-school-2",
+                    "riddle-school-3", "riddle-school-4", "riddle-school-5", "riddle-school", "riddle-transfer-2", "riddle-transfer",
+                    "rocket-soccer-derby", "rooftop-snipers-2", "rooftop-snipers", "run-2", "run-3", "run", "sand-game", "short-life",
+                    "slope-2-player", "slope-3", "slope", "slow-roads", "sm-63", "sm-64", "snow-rider", "snow-road", "snowball-io",
+                    "soccer-bros", "soccer-random", "space-is-key-2", "space-waves", "spacebar-clicker", "speed-stars", "stack",
+                    "stacktris", "state-io", "stick-archers-battle", "sprunki", "stick-fighter", "stick-merge", "stickman-hook",
+                    "subway-surfers-beijing", "subway-surfers-havana", "subway-surfers-san-francisco", "super-bike-the-champion",
+                    "super-liquid-soccer", "super-star-car", "superhot", "table-tennis-world-tour", "tag", "tap-road", "temple-of-booo",
+                    "temple-run-2", "territorial-io", "the-impossible-quiz-2", "the-impossible-quiz", "there-is-no-game",
+                    "this-is-the-only-level-too", "this-is-the-only-level", "they-are-coming", "time-shooter-2", "time-shooter-3",
+                    "tiny-fishing", "tomb-of-the-mask", "trap-the-cat", "trivia-crack", "tube-jumpers", "tunnel-rush", "unicycle-hero",
+                    "vex-4", "vex-5", "vex-6", "vex-7", "vex-8", "vex-x3m-2", "vex-x3m", "volley-random", "war-the-knights",
+                    "we-become-what-we-behold", "wheelie-bike", "wheely-2", "wheely-3", "wheely-4", "wheely-5", "wheely-6", "wheely-7",
+                    "wheely-8", "wheely", "wordle-unlimited", "worlds-hardest-game-2", "worlds-hardest-game-3", "worlds-hardest-game",
+                    "wrestle-bros", "zombie-rush"
+                ];
+
+                const grid = document.getElementById('gameGrid');
+                games.forEach(game => {
+                    let displayName = game.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                    grid.innerHTML += `
+                        <div class="game-card">
+                            <span class="game-title">${displayName}</span>
+                            <button class="play-btn" onclick="launchGame('offline/${game}.html')">Play</button>
+                        </div>
+                    `;
+                });
+            </script>
+        </div>
     </div>
-
-    <div class="search-container">
-        <input type="text" id="searchInput" placeholder="Search games..." onkeyup="filterGames()">
-    </div>
-
-    <ul class="game-list" id="gameList">
-        <li class="game-item">
-            <span class="game-title">1v1.lol</span>
-            <button onclick="launchGame('offline/1v1.lol.html')">Play</button>
-        </li>
-        <li class="game-item">
-            <span class="game-title">Retro Bowl</span>
-            <button onclick="launchGame('offline/retro-bowl.html')">Play</button>
-        </li>
-        <li class="game-item">
-            <span class="game-title">Slope</span>
-            <button onclick="launchGame('offline/slope.html')">Play</button>
-        </li>
-        <li class="game-item">
-            <span class="game-title">Subway Surfers</span>
-            <button onclick="launchGame('offline/subway-surfers.html')">Play</button>
-        </li>
-        <li class="game-item">
-            <span class="game-title">Vex 6</span>
-            <button onclick="launchGame('offline/vex-6.html')">Play</button>
-        </li>
-    </ul>
 
     <script>
         function filterGames() {
             let input = document.getElementById('searchInput').value.toLowerCase();
-            let items = document.getElementsByClassName('game-item');
-            for (let i = 0; i < items.length; i++) {
-                let title = items[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
-                items[i].style.display = title.includes(input) ? "" : "none";
+            let cards = document.getElementsByClassName('game-card');
+            for (let i = 0; i < cards.length; i++) {
+                let title = cards[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
+                cards[i].style.display = title.includes(input) ? "flex" : "none";
             }
         }
 
-        // Launch catalog games in about:blank automatically on click
+        function openAboutBlankCloak() {
+            let win = window.open('about:blank', '_blank');
+            if (win) {
+                win.document.open();
+                win.document.write(`
+                    <!DOCTYPE html>
+                    <html>
+                    <head>
+                        <title>Game Directory</title>
+                        <style>
+                            body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0f111a; }
+                            iframe { width: 100%; height: 100%; border: none; }
+                        </style>
+                    </head>
+                    <body>
+                        <iframe src="${window.location.href}"></iframe>
+                    </body>
+                    </html>
+                `);
+                win.document.close();
+            } else {
+                alert("Pop-up blocked! Please allow pop-ups for this site.");
+            }
+        }
+
         function launchGame(gamePath) {
             let gameWindow = window.open('about:blank', '_blank');
             if (gameWindow) {
@@ -169,7 +265,7 @@
                     })
                     .catch(error => {
                         gameWindow.close();
-                        alert("Could not load the game file. Make sure it's in your offline folder!");
+                        alert("Could not load game file. Make sure '" + gamePath + "' exists in your offline folder!");
                         console.error(error);
                     });
             } else {
@@ -177,7 +273,6 @@
             }
         }
 
-        // Handle user-uploaded .html game and open in about:blank automatically
         function handleFileUpload(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -185,7 +280,6 @@
             const reader = new FileReader();
             reader.onload = function(e) {
                 const htmlContent = e.target.result;
-                
                 let gameWindow = window.open('about:blank', '_blank');
                 if (gameWindow) {
                     gameWindow.document.open();
@@ -196,9 +290,9 @@
                 }
             };
             reader.readAsText(file);
-            event.target.value = ''; // Reset input
+            event.target.value = '';
         }
     </script>
-
 </body>
 </html>
+```[cite: 1, 2, 3, 4]
