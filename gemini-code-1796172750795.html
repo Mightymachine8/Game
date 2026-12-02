@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auto Open About:Blank</title>
+</head>
+<body>
+    <!-- Fallback button in case the browser blocks the automatic popup -->
+    <p>If the page didn't open automatically, <button onclick="openAboutBlank()">click here</button>.</p>
+
+    <script>
+        function openAboutBlank() {
+            // Open a new blank window
+            let newWindow = window.open('about:blank', '_blank');
+            
+            if (newWindow) {
+                // Write the HTML content into the new window
+                newWindow.document.write(`
+                    <!DOCTYPE html>
+                    <html>
+                    <head>
+                        <title>YAY</title>
+                        <style>
+                            body {
+                                font-family: Arial, sans-serif;
+                                display: flex;
+                                justify-content: center;
+                                align-items: center;
+                                height: 100vh;
+                                margin: 0;
+                                background-color: #f4f4f9;
+                            }
+                            h1 {
+                                font-size: 4rem;
+                                color: #333;
+                            }
+                        </style>
+                    </head>
+                    <body>
+                        <h1>YAY</h1>
+                    </body>
+                    </html>
+                `);
+                // Close the document stream to finish loading
+                newWindow.document.close();
+            }
+        }
+
+        // Trigger the function automatically when the page finishes loading
+        window.onload = openAboutBlank;
+    </script>
+</body>
+</html>
