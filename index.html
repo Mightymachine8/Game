@@ -72,10 +72,10 @@
         .upload-label:hover {
             background-color: #334155;
         }
-        #fileInput {
+        #fileInput, #blankFileInput {
             display: none;
         }
-        #searchInput {
+        #searchInput, #blankSearchInput {
             width: 100%;
             padding: 12px 18px;
             font-size: 1rem;
@@ -88,7 +88,7 @@
             margin-bottom: 25px;
             transition: border-color 0.2s;
         }
-        #searchInput:focus {
+        #searchInput:focus, #blankSearchInput:focus {
             border-color: #6366f1;
         }
         .game-grid {
@@ -252,7 +252,6 @@
             "wrestle-bros", "zombie-rush"
         ];
 
-        // Capture base directory URL so relative paths inside games still resolve properly
         const baseOfflineUrl = new URL('offline/', window.location.href).href;
 
         function renderGrid(containerId = 'gameGrid') {
@@ -279,9 +278,7 @@
             }
         }
 
-        // Helper to inject raw HTML into a local Blob iframe so it never routes through GitHub Pages URLs
         function renderRawHtmlInContainer(targetDoc, rawHtml, backCallbackName) {
-            // Inject a <base> tag so any internal scripts/assets in the game still work
             let processedHtml = rawHtml;
             if (!processedHtml.includes('<base')) {
                 if (processedHtml.includes('<head>')) {
@@ -303,7 +300,6 @@
             `;
         }
 
-        // Fetch game file directly from main origin and render as local Blob inside about:blank
         window.fetchAndRenderForBlank = function(gamePath, blankWin) {
             fetch(gamePath)
                 .then(res => {
@@ -471,7 +467,6 @@
                                 renderBlankCatalog();
                             }
 
-                            // Initial render
                             renderBlankCatalog();
                         <\/script>
                     </body>
@@ -485,7 +480,6 @@
             autoOpenBlank();
         }
 
-        // Launch game on the main page via local Blob URL (no GitHub Pages iframe routing)
         function launchGame(gamePath) {
             fetch(gamePath)
                 .then(res => {
