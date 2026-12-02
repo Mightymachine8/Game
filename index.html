@@ -3,52 +3,202 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Auto Open About:Blank</title>
+    <title>Offline Game Catalog & Uploader</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #12121c;
+            color: #fff;
+            margin: 0;
+            padding: 30px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 {
+            margin-bottom: 10px;
+        }
+        p {
+            color: #a0a0b0;
+            margin-bottom: 25px;
+        }
+        .upload-box {
+            background-color: #1e1e2f;
+            border: 2px dashed #4e44ce;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+            width: 100%;
+            max-width: 600px;
+            margin-bottom: 25px;
+            box-sizing: border-box;
+        }
+        .upload-box input[type="file"] {
+            display: none;
+        }
+        .upload-label {
+            background-color: #4e44ce;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            display: inline-block;
+            transition: background 0.2s;
+        }
+        .upload-label:hover {
+            background-color: #6c63ff;
+        }
+        .search-container {
+            width: 100%;
+            max-width: 600px;
+            margin-bottom: 20px;
+        }
+        #searchInput {
+            width: 100%;
+            padding: 12px 18px;
+            font-size: 1rem;
+            background-color: #1e1e2f;
+            border: 2px solid #2a2a40;
+            border-radius: 8px;
+            color: white;
+            outline: none;
+            box-sizing: border-box;
+            transition: border-color 0.2s;
+        }
+        #searchInput:focus {
+            border-color: #6c63ff;
+        }
+        .game-list {
+            list-style: none;
+            padding: 0;
+            width: 100%;
+            max-width: 600px;
+        }
+        .game-item {
+            background: #1e1e2f;
+            margin-bottom: 12px;
+            padding: 14px 20px;
+            border-radius: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .game-title {
+            font-size: 1.1rem;
+            text-transform: capitalize;
+        }
+        button {
+            background-color: #4e44ce;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        button:hover {
+            background-color: #6c63ff;
+        }
+    </style>
 </head>
 <body>
-    <!-- Fallback button in case the browser blocks the automatic popup -->
-    <p>If the page didn't open automatically, <button onclick="openAboutBlank()">click here</button>.</p>
+
+    <h1>🎮 Offline Game Catalog</h1>
+    <p>Search games, launch them into an about:blank window, or upload your own .html game!</p>
+
+    <!-- Custom File Uploader -->
+    <div class="upload-box">
+        <p style="margin-top: 0; color: #fff;">Have your own external game file?</p>
+        <label for="fileInput" class="upload-label">📁 Upload & Play .html File</label>
+        <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
+    </div>
+
+    <div class="search-container">
+        <input type="text" id="searchInput" placeholder="Search games..." onkeyup="filterGames()">
+    </div>
+
+    <ul class="game-list" id="gameList">
+        <li class="game-item">
+            <span class="game-title">1v1.lol</span>
+            <button onclick="launchGame('offline/1v1.lol.html')">Play</button>
+        </li>
+        <li class="game-item">
+            <span class="game-title">Retro Bowl</span>
+            <button onclick="launchGame('offline/retro-bowl.html')">Play</button>
+        </li>
+        <li class="game-item">
+            <span class="game-title">Slope</span>
+            <button onclick="launchGame('offline/slope.html')">Play</button>
+        </li>
+        <li class="game-item">
+            <span class="game-title">Subway Surfers</span>
+            <button onclick="launchGame('offline/subway-surfers.html')">Play</button>
+        </li>
+        <li class="game-item">
+            <span class="game-title">Vex 6</span>
+            <button onclick="launchGame('offline/vex-6.html')">Play</button>
+        </li>
+    </ul>
 
     <script>
-        function openAboutBlank() {
-            // Open a new blank window
-            let newWindow = window.open('about:blank', '_blank');
-            
-            if (newWindow) {
-                // Write the HTML content into the new window
-                newWindow.document.write(`
-                    <!DOCTYPE html>
-                    <html>
-                    <head>
-                        <title>YAY</title>
-                        <style>
-                            body {
-                                font-family: Arial, sans-serif;
-                                display: flex;
-                                justify-content: center;
-                                align-items: center;
-                                height: 100vh;
-                                margin: 0;
-                                background-color: #f4f4f9;
-                            }
-                            h1 {
-                                font-size: 4rem;
-                                color: #333;
-                            }
-                        </style>
-                    </head>
-                    <body>
-                        <h1>YAY</h1>
-                    </body>
-                    </html>
-                `);
-                // Close the document stream to finish loading
-                newWindow.document.close();
+        function filterGames() {
+            let input = document.getElementById('searchInput').value.toLowerCase();
+            let items = document.getElementsByClassName('game-item');
+            for (let i = 0; i < items.length; i++) {
+                let title = items[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
+                items[i].style.display = title.includes(input) ? "" : "none";
             }
         }
 
-        // Trigger the function automatically when the page finishes loading
-        window.onload = openAboutBlank;
+        // Launch catalog games in about:blank automatically on click
+        function launchGame(gamePath) {
+            let gameWindow = window.open('about:blank', '_blank');
+            if (gameWindow) {
+                fetch(gamePath)
+                    .then(response => {
+                        if (!response.ok) throw new Error("Game file not found");
+                        return response.text();
+                    })
+                    .then(htmlContent => {
+                        gameWindow.document.open();
+                        gameWindow.document.write(htmlContent);
+                        gameWindow.document.close();
+                    })
+                    .catch(error => {
+                        gameWindow.close();
+                        alert("Could not load the game file. Make sure it's in your offline folder!");
+                        console.error(error);
+                    });
+            } else {
+                alert("Pop-up blocked! Please allow pop-ups for this site.");
+            }
+        }
+
+        // Handle user-uploaded .html game and open in about:blank automatically
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const htmlContent = e.target.result;
+                
+                let gameWindow = window.open('about:blank', '_blank');
+                if (gameWindow) {
+                    gameWindow.document.open();
+                    gameWindow.document.write(htmlContent);
+                    gameWindow.document.close();
+                } else {
+                    alert("Pop-up blocked! Please allow pop-ups for this site.");
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = ''; // Reset input
+        }
     </script>
+
 </body>
 </html>
