@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Open About:Blank</title>
+    <title>Auto Open About:Blank</title>
 </head>
 <body>
-    <button onclick="openAboutBlank()">Open YAY Page</button>
+    <!-- Fallback button in case the browser blocks the automatic popup -->
+    <p>If the page didn't open automatically, <button onclick="openAboutBlank()">click here</button>.</p>
 
     <script>
         function openAboutBlank() {
@@ -43,10 +44,11 @@
                 `);
                 // Close the document stream to finish loading
                 newWindow.document.close();
-            } else {
-                alert('Pop-up blocked! Please allow pop-ups for this site.');
             }
         }
+
+        // Trigger the function automatically when the page finishes loading
+        window.onload = openAboutBlank;
     </script>
 </body>
 </html>
