@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Open About:Blank</title>
+</head>
+<body>
+    <button onclick="openAboutBlank()">Open YAY Page</button>
+
+    <script>
+        function openAboutBlank() {
+            // Open a new blank window
+            let newWindow = window.open('about:blank', '_blank');
+            
+            if (newWindow) {
+                // Write the HTML content into the new window
+                newWindow.document.write(`
+                    <!DOCTYPE html>
+                    <html>
+                    <head>
+                        <title>YAY</title>
+                        <style>
+                            body {
+                                font-family: Arial, sans-serif;
+                                display: flex;
+                                justify-content: center;
+                                align-items: center;
+                                height: 100vh;
+                                margin: 0;
+                                background-color: #f4f4f9;
+                            }
+                            h1 {
+                                font-size: 4rem;
+                                color: #333;
+                            }
+                        </style>
+                    </head>
+                    <body>
+                        <h1>YAY</h1>
+                    </body>
+                    </html>
+                `);
+                // Close the document stream to finish loading
+                newWindow.document.close();
+            } else {
+                alert('Pop-up blocked! Please allow pop-ups for this site.');
+            }
+        }
+    </script>
+</body>
+</html>
