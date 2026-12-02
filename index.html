@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Game Directory - Complete List</title>
+    <title>Google Classroom</title>
     <style>
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -140,7 +140,7 @@
     <div class="container">
         <header>
             <h1>Game Directory</h1>
-            <p class="subtitle">Complete list of available titles[cite: 1]</p>
+            <p class="subtitle">Complete list of available titles</p>
         </header>
 
         <div class="actions-bar">
@@ -149,11 +149,11 @@
             <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
         </div>
 
-        <input type="text" id="searchInput" placeholder="Search 300+ games..." onkeyup="filterGames()">
+        <input type="text" id="searchInput" placeholder="Search games..." onkeyup="filterGames()">
 
         <div class="game-grid" id="gameGrid">
             <script>
-                // Complete game directory array matching offline folder filenames
+                // Your custom game list array
                 const games = [
                     "1-on-1-soccer", "1-on-1-tennis", "1.5", "1.8", "12-mini-battles",
                     "2048-cupcakes", "2048", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev", "agar-io-lite",
@@ -216,7 +216,7 @@
     </div>
 
     <script>
-        // Auto-open catalog in about:blank on load
+        // Open standalone catalog in about:blank natively without iframe
         function autoOpenBlank() {
             let win = window.open('about:blank', '_blank');
             if (win) {
@@ -225,14 +225,50 @@
                     <!DOCTYPE html>
                     <html>
                     <head>
-                        <title>Game Directory</title>
+                        <title>Google Classroom</title>
                         <style>
-                            body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0f111a; }
-                            iframe { width: 100%; height: 100%; border: none; }
+                            body {
+                                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                                background-color: #0f111a;
+                                color: #e2e8f0;
+                                margin: 0;
+                                padding: 30px;
+                                display: flex;
+                                flex-direction: column;
+                                align-items: center;
+                            }
+                            .container { width: 100%; max-width: 900px; }
+                            header { text-align: center; margin-bottom: 25px; border-bottom: 1px solid #2d3748; padding-bottom: 15px; }
+                            h1 { margin: 0 0 5px 0; font-size: 2rem; color: #fff; }
+                            p.subtitle { color: #a0aec0; margin: 0; font-size: 1rem; }
+                            .game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+                            .game-card { background: #1e293b; padding: 12px 16px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #283548; }
+                            .game-title { font-size: 0.95font-weight: 500; text-transform: capitalize; color: #fff; }
+                            .play-btn { background-color: #4f46e5; color: white; border: none; padding: 6px 14px; border-radius: 4px; cursor: pointer; font-weight: bold; }
                         </style>
                     </head>
                     <body>
-                        <iframe src="${window.location.href}"></iframe>
+                        <div class="container">
+                            <header>
+                                <h1>Game Directory</h1>
+                                <p class="subtitle">Complete list of available titles</p>
+                            </header>
+                            <div class="game-grid" id="blankGameGrid"></div>
+                        </div>
+                        <script>
+                            // Pass games array into the blank window natively
+                            const subGames = ${JSON.stringify(games)};
+                            const grid = document.getElementById('blankGameGrid');
+                            subGames.forEach(game => {
+                                let displayName = game.replace(/-/g, ' ').replace(/\\b\\w/g, l => l.toUpperCase());
+                                grid.innerHTML += \`
+                                    <div class="game-card">
+                                        <span class="game-title">\${displayName}</span>
+                                        <button class="play-btn" onclick="parent.launchGameFromBlank('offline/\${game}.html', '\${displayName}')">Play</button>
+                                    </div>
+                                \`;
+                            });
+                        <\/script>
                     </body>
                     </html>
                 `);
@@ -253,7 +289,11 @@
             }
         }
 
-        // Launch game with a floating back arrow overlay injected into the about:blank window
+        // Bridge function so the blank window can launch games back through this script
+        window.launchGameFromBlank = function(gamePath, gameTitle) {
+            launchGame(gamePath, gameTitle);
+        };
+
         function launchGame(gamePath, gameTitle) {
             let gameWindow = window.open('about:blank', '_blank');
             if (gameWindow) {
@@ -268,15 +308,14 @@
                             <!DOCTYPE html>
                             <html>
                             <head>
-                                <title>${gameTitle}</title>
+                                <title>Google Classroom</title>
                                 <style>
-                                    /* Floating back arrow overlay styling */
                                     .back-btn-overlay {
                                         position: fixed;
                                         top: 10px;
                                         left: 10px;
                                         z-index: 999999;
-                                        background-color: rgba(15, 17, 26, 0.8);
+                                        background-color: rgba(15, 17, 26, 0.9);
                                         color: white;
                                         border: 1px solid #6366f1;
                                         padding: 8px 14px;
@@ -288,13 +327,10 @@
                                         display: flex;
                                         align-items: center;
                                         gap: 6px;
-                                        backdrop-filter: blur(4px);
-                                        transition: background 0.2s, transform 0.1s;
                                         box-shadow: 0 4px 6px rgba(0,0,0,0.3);
                                     }
                                     .back-btn-overlay:hover {
                                         background-color: #6366f1;
-                                        transform: scale(1.05);
                                     }
                                 </style>
                             </head>
@@ -318,7 +354,6 @@
             }
         }
 
-        // Handle user uploaded .html game with the same back button overlay
         function handleFileUpload(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -333,14 +368,14 @@
                         <!DOCTYPE html>
                         <html>
                         <head>
-                            <title>Custom Game</title>
+                            <title>Google Classroom</title>
                             <style>
                                 .back-btn-overlay {
                                     position: fixed;
                                     top: 10px;
                                     left: 10px;
                                     z-index: 999999;
-                                    background-color: rgba(15, 17, 26, 0.8);
+                                    background-color: rgba(15, 17, 26, 0.9);
                                     color: white;
                                     border: 1px solid #6366f1;
                                     padding: 8px 14px;
@@ -352,19 +387,16 @@
                                     display: flex;
                                     align-items: center;
                                     gap: 6px;
-                                    backdrop-filter: blur(4px);
-                                    transition: background 0.2s, transform 0.1s;
                                     box-shadow: 0 4px 6px rgba(0,0,0,0.3);
                                 }
                                 .back-btn-overlay:hover {
                                     background-color: #6366f1;
-                                    transform: scale(1.05);
                                 }
                             </style>
                         </head>
                         <body style="margin:0; padding:0; overflow:hidden;">
-                            <button class="back-btn-overlay" onclick="window.location.href='${window.location.href}'">
-                                &#8592; Back to Catalog
+                            <button class="back-btn-overlay" onclick="window.history.back()">
+                                &#8592; Back
                             </button>
                             ${htmlContent}
                         </body>
@@ -385,4 +417,3 @@
     </script>
 </body>
 </html>
-```[cite: 1, 2, 3, 4]
