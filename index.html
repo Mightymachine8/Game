@@ -135,6 +135,38 @@
             background-color: #4338ca;
         }
 
+        /* Instructions card shown on the non-about:blank parent tab */
+        .setup-card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 28px;
+            max-width: 600px;
+            width: 100%;
+            margin-top: 40px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+        }
+        .setup-card h2 {
+            margin-top: 0;
+            color: #fff;
+            font-size: 1.5rem;
+        }
+        .setup-card ol {
+            line-height: 1.7;
+            color: #cbd5e1;
+            padding-left: 20px;
+            margin-bottom: 24px;
+        }
+        .setup-card li {
+            margin-bottom: 10px;
+        }
+        .setup-card code {
+            background: #0f111a;
+            padding: 2px 6px;
+            border-radius: 4px;
+            color: #818cf8;
+        }
+
         /* Full-screen game overlay layer */
         #gameOverlay {
             display: none;
@@ -210,7 +242,6 @@
         </header>
 
         <div class="actions-bar">
-            <button class="btn" onclick="openAboutBlankCloak()">🚀 Launch in about:blank</button>
             <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
             <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
         </div>
@@ -279,6 +310,7 @@
 
         function renderGrid() {
             const grid = document.getElementById('gameGrid');
+            if (!grid) return;
             grid.innerHTML = games.map(game => {
                 const displayName = game.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
                 return `
@@ -335,7 +367,6 @@
             reader.readAsText(file);
         }
 
-        // Clean user-triggered about:blank cloak without annoying alerts/pop-up errors
         function openAboutBlankCloak() {
             const win = window.open('about:blank', '_blank');
             if (win) {
@@ -346,11 +377,44 @@
                 win.document.open();
                 win.document.write('<!DOCTYPE html>' + injectedHtml);
                 win.document.close();
+                return true;
             }
+            return false;
+        }
+
+        function showPopupInstructions(wasBlocked) {
+            const catalogView = document.getElementById('catalogView');
+            const statusHeading = wasBlocked
+                ? "⚠️ Pop-up Blocked — Enable Pop-ups to Auto-Launch"
+                : "✅ Opened in about:blank";
+            const statusSub = wasBlocked
+                ? "Your browser blocked the automatic about:blank tab. Follow the steps below so it opens automatically next time:"
+                : "Your catalog has opened in a cloaked about:blank tab. You can safely close this tab or click below to open another one.";
+
+            catalogView.innerHTML = `
+                <div class="setup-card">
+                    <h2>${statusHeading}</h2>
+                    <p style="color: #94a3b8; margin-bottom: 20px;">${statusSub}</p>
+                    <ol>
+                        <li>Look at the right side of your browser's address bar for the <strong>Pop-up blocked icon</strong> (a small window with a red 'X').</li>
+                        <li>Click that icon and select <strong>"Always allow pop-ups and redirects from this site"</strong>, then click <strong>Done</strong>.</li>
+                        <li><em>Alternative method:</em> Click the <strong>lock / tune icon</strong> to the left of the URL → select <strong>Site settings</strong> → scroll to <strong>Pop-ups and redirects</strong> → set it to <strong>Allow</strong>.</li>
+                        <li>Reload this page (<code>Ctrl + R</code>) and the <code>about:blank</code> tab will open automatically!</li>
+                    </ol>
+                    <button class="btn" onclick="openAboutBlankCloak()">🚀 Open about:blank Manually</button>
+                </div>
+            `;
         }
 
         window.addEventListener('DOMContentLoaded', () => {
-            renderGrid();
+            if (window.location.href === 'about:blank') {
+                // Inside the cloaked about:blank window: render the full catalog & uploader
+                renderGrid();
+            } else {
+                // On the main GitHub Pages URL: attempt automatic about:blank launch & show setup instructions
+                const opened = openAboutBlankCloak();
+                showPopupInstructions(!opened);
+            }
         });
     </script>
 </body>
