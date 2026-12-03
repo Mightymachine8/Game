@@ -1,6 +1,7 @@
 const CACHE = 'games-v2'; // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
+let lastProgress = null;
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -104,38 +105,71 @@ self.addEventListener('message', e => {
   }
 });
 
-async function syncAll(games, base) {
-  if (syncing) return;
-  syncing = true;
-  const cache = await caches.open(CACHE);
-  const scopePath = new URL(self.registration.scope).pathname;
-  const queue = [...games];
-  const total = games.length;
-  let done = 0, ok = 0, failed = 0;
-
+// Run fn over every item with a fixed number of parallel workers
+async function runPool(list, size, fn) {
+  const queue = [...list];
   const worker = async () => {
     while (queue.length) {
-      const name = queue.shift();
-      const url = base + encodeURIComponent(name) + '.html';
+      const item = queue.shift();
+      await fn(item);
+    }
+  };
+  const workers = [];
+  for (let i = 0; i < size; i++) workers.push(worker());
+  await Promise.all(workers);
+}
+
+async function syncAll(games, base) {
+  if (syncing) {
+    if (lastProgress) bc.postMessage(lastProgress); // a second window joined: send it the latest progress
+    return;
+  }
+  syncing = true;
+  lastProgress = null;
+
+  const cache = await caches.open(CACHE);
+  const scopePath = new URL(self.registration.scope).pathname;
+  const urlOf = n => base + encodeURIComponent(n) + '.html';
+
+  // Split into games that still need downloading and games already saved
+  const need = [], have = [];
+  for (const n of games) {
+    ((await cache.match(cleanKey(urlOf(n)))) ? have : need).push(n);
+  }
+
+  const startedAt = Date.now();
+  const ctx = { bytes: 0 };
+  const total = need.length;
+  let done = 0, ok = have.length, failed = 0;
+
+  bc.postMessage({ type: 'start', total: total, cached: have.length, startedAt: startedAt });
+
+  try {
+    // 1) New games first, so the progress bar and time estimate reflect real downloads
+    await runPool(need, 6, async name => {
       let good = false;
-      try { good = await grab(cache, url, new Set(), 0, scopePath); } catch (err) {}
+      try { good = await grab(cache, urlOf(name), new Set(), 0, scopePath, ctx); } catch (err) {}
       done++;
       if (good) ok++; else failed++;
       bc.postMessage({ type: 'game', name: name, ok: good });
-      bc.postMessage({ type: 'progress', done: done, total: total });
-    }
-  };
+      lastProgress = { type: 'progress', done: done, total: total, bytes: ctx.bytes, startedAt: startedAt };
+      bc.postMessage(lastProgress);
+    });
 
-  try {
-    await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+    // 2) Quietly make sure already-saved games have all their extra files
+    await runPool(have, 6, async name => {
+      try { await grab(cache, urlOf(name), new Set(), 0, scopePath, ctx); } catch (err) {}
+    });
   } finally {
     syncing = false;
+    lastProgress = null;
   }
-  bc.postMessage({ type: 'done', ok: ok, failed: failed, total: total });
+
+  bc.postMessage({ type: 'done', ok: ok, failed: failed, total: games.length, bytes: ctx.bytes });
 }
 
 // Save a file, then save the files it references (scripts, images, css, audio...)
-async function grab(cache, url, seen, depth, scopePath) {
+async function grab(cache, url, seen, depth, scopePath, ctx) {
   const key = cleanKey(url);
   if (seen.has(key) || seen.size > 400) return true;
   seen.add(key);
@@ -145,6 +179,8 @@ async function grab(cache, url, seen, depth, scopePath) {
     try {
       const r = await fetch(key);
       if (!r.ok) return false;
+      const len = parseInt(r.headers.get('content-length') || '0', 10);
+      if (len) ctx.bytes += len;
       await cache.put(key, r.clone());
       res = r;
     } catch (err) {
@@ -160,7 +196,7 @@ async function grab(cache, url, seen, depth, scopePath) {
   try { text = await res.text(); } catch (err) { return true; }
 
   const refs = findRefs(text, key, scopePath);
-  await Promise.all(refs.map(r => grab(cache, r, seen, depth + 1, scopePath).catch(() => false)));
+  await Promise.all(refs.map(r => grab(cache, r, seen, depth + 1, scopePath, ctx).catch(() => false)));
   return true;
 }
 
