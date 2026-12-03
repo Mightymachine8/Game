@@ -204,19 +204,27 @@ function bootCatalog(games, base, cacheName) {
     openOverlay();
 
     const cache = await getCache();
-    if (cache && !(await cache.match(url, { ignoreSearch: true }))) {
+    let saved = false;
+    if (cache) {
+      try { saved = !!(await cache.match(url, { ignoreSearch: true })); } catch (e) {}
+    }
+
+    if (saved) {
+      mark(game, 'ok');
+    } else {
       try {
         const r = await fetch(url);
-        if (!r.ok) {
+        if (r.status === 404) {
           mark(game, 'missing');
-          showLoader('This game file is missing (error ' + r.status + '). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
+          showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
           return;
         }
-        await cache.put(url, r.clone());
-        mark(game, 'ok');
+        if (r.ok && cache) {
+          await cache.put(url, r.clone());
+          mark(game, 'ok');
+        }
       } catch (err) {
-        showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
-        return;
+        // Offline: don't give up here. Let the service worker try its saved copy.
       }
     }
     frame.src = url;
