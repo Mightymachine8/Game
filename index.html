@@ -42,11 +42,25 @@
             flex-wrap: wrap;
             justify-content: center;
         }
+        .btn {
+            background-color: #6366f1;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 0.95rem;
+            transition: background 0.2s;
+        }
+        .btn:hover {
+            background-color: #4f46e5;
+        }
         .upload-label {
             background-color: #1e293b;
             border: 2px dashed #6366f1;
             color: #cbd5e1;
-            padding: 12px 24px;
+            padding: 8px 16px;
             border-radius: 6px;
             cursor: pointer;
             font-weight: bold;
@@ -54,7 +68,6 @@
             align-items: center;
             gap: 8px;
             transition: background 0.2s;
-            font-size: 1.05rem;
         }
         .upload-label:hover {
             background-color: #334155;
@@ -193,15 +206,16 @@
     <div class="container" id="catalogView">
         <header>
             <h1>Game Directory</h1>
-            <p class="subtitle">Upload or select games to run locally without network filtering</p>
+            <p class="subtitle">Complete list of available titles</p>
         </header>
 
         <div class="actions-bar">
-            <label for="fileInput" class="upload-label">📁 Upload & Play .html Game</label>
+            <button class="btn" onclick="openAboutBlankCloak()">🚀 Open Catalog in about:blank</button>
+            <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
             <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
         </div>
 
-        <input type="text" id="searchInput" placeholder="Search catalog..." onkeyup="filterGames()">
+        <input type="text" id="searchInput" placeholder="Search games..." onkeyup="filterGames()">
 
         <div class="game-grid" id="gameGrid"></div>
     </div>
@@ -321,8 +335,28 @@
             reader.readAsText(file);
         }
 
+        function openAboutBlankCloak() {
+            const win = window.open('about:blank', '_blank');
+            if (!win) {
+                alert("Pop-up blocked! Please allow pop-ups for this site.");
+                return;
+            }
+
+            const docHtml = document.documentElement.outerHTML;
+            const baseTag = `<base href="${window.location.href}">`;
+            const injectedHtml = docHtml.replace('<head>', `<head>${baseTag}`);
+
+            win.document.open();
+            win.document.write('<!DOCTYPE html>' + injectedHtml);
+            win.document.close();
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
             renderGrid();
+            // Automatically opens in about:blank cloaked as Google Classroom when loaded
+            if (window.location.href !== 'about:blank') {
+                openAboutBlankCloak();
+            }
         });
     </script>
 </body>
