@@ -7,18 +7,18 @@
 <link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">
 <style>
   * { box-sizing: border-box; }
-  body.launcher { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#0b0e14; color:#e6eaf2;
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#0b0e14; color:#e6eaf2;
          margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
   #msg { display:none; text-align:center; background:#121722; border:1px solid #232b3b; border-radius:14px;
          padding:36px 40px; max-width:380px; }
   #msg h2 { margin:0 0 8px; font-size:1.2rem; }
   #msg p { color:#8a94a8; margin:0 0 22px; font-size:.95rem; line-height:1.5; }
-  #msg button { background:linear-gradient(135deg,#5b8cff,#7c5cff); color:#fff; border:0; padding:12px 26px;
+  button { background:linear-gradient(135deg,#5b8cff,#7c5cff); color:#fff; border:0; padding:12px 26px;
            border-radius:10px; font-size:.95rem; font-weight:600; cursor:pointer; }
-  #msg button:hover { filter:brightness(1.1); }
+  button:hover { filter:brightness(1.1); }
 </style>
 </head>
-<body class="launcher">
+<body>
 <div id="msg">
   <h2>Popup blocked</h2>
   <p>Your browser blocked the new tab. Click below to open the game hub.</p>
@@ -26,8 +26,13 @@
 </div>
 
 <script>
+// ---------- Register the service worker ----------
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
 // ---------- Settings ----------
-const APP_VERSION = '1.6';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '1.7';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -81,7 +86,7 @@ const games = [
 // Absolute URL of your offline folder on this site
 const BASE = new URL('offline/', location.href).href;
 
-// ---------- The game library (runs as a normal page of your site, inside the about:blank tab) ----------
+// ---------- This function runs INSIDE the about:blank tab ----------
 function bootCatalog(games, base, cacheName, appVersion) {
   const $ = id => document.getElementById(id);
   const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
@@ -116,7 +121,9 @@ function bootCatalog(games, base, cacheName, appVersion) {
   try { cachePromise = caches.open(cacheName); } catch (e) {}
   const getCache = async () => { try { return cachePromise ? await cachePromise : null; } catch (e) { return null; } };
 
-  // ----- Version badge + service worker check -----
+  // ----- Version badge + worker check -----
+  // An about:blank page cannot look the worker up directly, so we load a tiny hidden
+  // test page that the worker answers itself. This also wakes the worker up.
   const verEl = $('ver');
   let lastWorker = 'checking\u2026';
   function setVer(worker) {
@@ -126,25 +133,39 @@ function bootCatalog(games, base, cacheName, appVersion) {
   }
   setVer('checking\u2026');
 
-  // Wakes the worker and returns its version ('old' = running but did not answer, null = none)
-  async function pingWorker() {
-    try {
-      if (!navigator.serviceWorker) return null;
-      const reg = await Promise.race([navigator.serviceWorker.ready, sleep(2500).then(() => null)]);
-      const sw = (reg && reg.active) || navigator.serviceWorker.controller;
-      if (!sw) return null;
-      return await new Promise(resolve => {
-        const ch = new MessageChannel();
-        ch.port1.onmessage = ev => resolve((ev.data && ev.data.version) || 'old');
-        sw.postMessage({ type: 'ping' }, [ch.port2]);
-        setTimeout(() => resolve('old'), 1500);
-      });
-    } catch (e) { return null; }
+  const probe = document.createElement('iframe');
+  probe.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+  probe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(probe);
+
+  let probing = null;
+  function probeWorker() {
+    if (probing) return probing;
+    probing = new Promise(resolve => {
+      let done = false;
+      const finish = v => {
+        if (done) return;
+        done = true;
+        probe.onload = null;
+        probing = null;
+        resolve(v);
+      };
+      probe.onload = () => {
+        try {
+          const t = (probe.contentDocument.body.innerText || '').trim();
+          const m = /^SW (\S+)/.exec(t);
+          finish(m ? 'v' + m[1] : null);
+        } catch (e) { finish(null); }
+      };
+      setTimeout(() => finish(null), 3000);
+      probe.src = base + '__sw-ping?t=' + Date.now();
+    });
+    return probing;
   }
 
   async function wake() {
-    const v = await pingWorker();
-    setVer(v || 'not ready');
+    const v = await probeWorker();
+    setVer(v || 'not active');
     return v;
   }
 
@@ -153,13 +174,6 @@ function bootCatalog(games, base, cacheName, appVersion) {
   window.addEventListener('online', () => { setVer(lastWorker); wake(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   setInterval(wake, 15000);
-
-  // Start the background download (only when online)
-  if ('serviceWorker' in navigator && navigator.onLine) {
-    navigator.serviceWorker.ready.then(reg => {
-      if (reg.active) reg.active.postMessage({ type: 'sync', games: games, base: base });
-    });
-  }
 
   // ----- Saved-files mode button (for testing / last resort) -----
   $('modeBtn').onclick = () => {
@@ -286,521 +300,4 @@ function bootCatalog(games, base, cacheName, appVersion) {
       return out + text.slice(pos);
     }
 
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-
-    for (const s of doc.querySelectorAll('script[src]')) {
-      const abs = resolve(s.getAttribute('src'), gameUrl);
-      if (!abs) continue;
-      const r = await find(abs);
-      if (r) s.setAttribute('src', mk(await r.blob(), 'text/javascript'));
-    }
-
-    for (const l of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
-      const abs = resolve(l.getAttribute('href'), gameUrl);
-      if (!abs) continue;
-      const r = await find(abs);
-      if (r) l.setAttribute('href', mk(await css(await r.text(), abs), 'text/css'));
-    }
-
-    for (const st of doc.querySelectorAll('style')) {
-      st.textContent = await css(st.textContent, gameUrl);
-    }
-
-    for (const e of doc.querySelectorAll('img[src],audio[src],video[src],source[src],embed[src],video[poster],link[rel~="icon"][href]')) {
-      for (const attr of ['src', 'poster', 'href']) {
-        if (!e.hasAttribute(attr)) continue;
-        const u = await fileBlob(e.getAttribute(attr), gameUrl);
-        if (u) e.setAttribute(attr, u);
-      }
-    }
-
-    const head = doc.head || doc.documentElement;
-    for (const b of doc.querySelectorAll('base')) b.remove();
-    const baseTag = doc.createElement('base');
-    baseTag.setAttribute('href', gameUrl);
-    head.insertBefore(baseTag, head.firstChild);
-    const shim = doc.createElement('script');
-    shim.textContent = '(' + gameShim.toString() + ')(' + JSON.stringify(cacheName) + ');';
-    head.insertBefore(shim, baseTag.nextSibling);
-
-    return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
-  }
-
-  async function loadFromCache(game) {
-    try {
-      revokeBlobs();
-      const page = await buildPage(game);
-      if (!page || current !== game) return false;
-      viaCache = true;
-      frame.srcdoc = page;
-      return true;
-    } catch (e) { return false; }
-  }
-
-  // ----- Cards -----
-  games.forEach(game => {
-    state[game] = 'new';
-    const name = pretty(game);
-    let hash = 0;
-    for (let i = 0; i < game.length; i++) hash = (hash * 31 + game.charCodeAt(i)) % 360;
-
-    const card = el('div', 'game-card');
-    card.dataset.name = name.toLowerCase();
-
-    const av = el('div', 'avatar');
-    av.textContent = (name.match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
-    av.style.background = 'linear-gradient(135deg,hsl(' + hash + ' 65% 55%),hsl(' + ((hash + 45) % 360) + ' 65% 40%))';
-
-    const info = el('div', 'info');
-    const title = el('div', 'name'); title.textContent = name;
-    const sub = el('div', 'sub'); sub.textContent = 'Not saved yet';
-    info.append(title, sub);
-
-    const btn = el('button', 'play');
-    btn.textContent = 'Play';
-    btn.onclick = () => play(game);
-
-    card.append(av, info, btn);
-    grid.appendChild(card);
-    cards[game] = { card, sub };
-  });
-
-  function mark(game, s) {
-    state[game] = s;
-    const c = cards[game];
-    if (!c) return;
-    c.card.classList.toggle('ok', s === 'ok');
-    c.card.classList.toggle('missing', s === 'missing');
-    c.sub.textContent = s === 'ok' ? 'Saved offline' : s === 'missing' ? 'File not found' : 'Not saved yet';
-    updateCounts();
-  }
-
-  function updateCounts() {
-    let ok = 0;
-    for (const g of games) if (state[g] === 'ok') ok++;
-    $('statSaved').textContent = ok + ' / ' + games.length;
-    $('chipAll').textContent = 'All (' + games.length + ')';
-    $('chipOk').textContent = 'Saved (' + ok + ')';
-    $('chipNo').textContent = 'Not saved (' + (games.length - ok) + ')';
-    if (filter !== 'all') applyFilters();
-  }
-
-  function applyFilters() {
-    let shown = 0;
-    for (const g of games) {
-      const c = cards[g].card;
-      const okQuery = c.dataset.name.includes(query);
-      const okFilter = filter === 'all' || (filter === 'ok' ? state[g] === 'ok' : state[g] !== 'ok');
-      const show = okQuery && okFilter;
-      c.style.display = show ? 'flex' : 'none';
-      if (show) shown++;
-    }
-    $('empty').style.display = shown ? 'none' : 'block';
-  }
-
-  $('searchInput').addEventListener('input', e => { query = e.target.value.toLowerCase().trim(); applyFilters(); });
-  [['chipAll', 'all'], ['chipOk', 'ok'], ['chipNo', 'no']].forEach(pair => {
-    $(pair[0]).onclick = () => {
-      filter = pair[1];
-      ['chipAll', 'chipOk', 'chipNo'].forEach(id => $(id).classList.toggle('active', id === pair[0]));
-      applyFilters();
-    };
-  });
-  document.addEventListener('keydown', e => {
-    if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); $('searchInput').focus(); }
-  });
-
-  // ----- Playing a game -----
-  function showLoader(text, isError) {
-    loaderText.textContent = text;
-    spinner.style.display = isError ? 'none' : 'block';
-    loader.style.display = 'flex';
-  }
-  function openOverlay() { overlay.style.display = 'block'; document.body.style.overflow = 'hidden'; }
-
-  const FAIL_TEXT = 'Could not load this game offline. Make sure it finished saving while online, then try again. Use the arrow at the top-left to go back.';
-
-  async function play(game) {
-    current = game;
-    viaCache = false;
-    triedCache = false;
-    attempt = 0;
-    frame.removeAttribute('srcdoc');
-    const url = urlOf(game);
-    showLoader('Loading ' + pretty(game) + '\u2026', false);
-    openOverlay();
-
-    const cache = await getCache();
-    let saved = false;
-    if (cache) {
-      try { saved = !!(await cache.match(url, { ignoreSearch: true })); } catch (e) {}
-    }
-    if (saved) mark(game, 'ok');
-
-    // Saved-files mode: skip the worker and rebuild from storage
-    if (offlineMode) {
-      if (!saved) {
-        showLoader('This game is not saved yet. Use the arrow at the top-left to go back.', true);
-        return;
-      }
-      triedCache = true;
-      if (!(await loadFromCache(game)) && current === game) showLoader(FAIL_TEXT, true);
-      return;
-    }
-
-    // Not saved yet: it needs the network
-    if (!saved) {
-      try {
-        const r = await fetch(url);
-        if (r.status === 404) {
-          current = null;
-          mark(game, 'missing');
-          showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
-          return;
-        }
-        if (r.ok && cache) {
-          await cache.put(url, r.clone());
-          mark(game, 'ok');
-        }
-      } catch (err) {
-        showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
-        return;
-      }
-    }
-
-    if (current !== game) return;
-    await wake();                          // make sure the worker is awake
-    if (current !== game) return;
-    frame.src = url;
-  }
-
-  // When the game frame finishes loading: detect error pages, retry, then fall back to saved files
-  frame.addEventListener('load', () => {
-    if (!current) return;
-    if (viaCache) { loader.style.display = 'none'; return; }
-
-    const src = frame.getAttribute('src');
-    if (!src || src === 'about:blank') return;
-
-    let bad = false;
-    try {
-      const body = frame.contentDocument && frame.contentDocument.body;
-      const txt = body ? (body.innerText || '').trim() : '';
-      if (/^(Not saved yet and no connection|Offline and not saved yet)/.test(txt)) bad = true;
-    } catch (e) {
-      bad = true;                          // browser error page (not readable)
-    }
-    if (!bad) { loader.style.display = 'none'; return; }
-
-    const game = current;
-    if (triedCache) { showLoader(FAIL_TEXT, true); return; }
-
-    if (attempt < 3) {
-      attempt++;
-      showLoader('Loading ' + pretty(game) + '\u2026 (retry ' + attempt + ')', false);
-      sleep(300 + attempt * 200).then(async () => {
-        if (current !== game) return;
-        await wake();
-        if (current !== game) return;
-        frame.src = urlOf(game) + '?r=' + attempt;
-      });
-      return;
-    }
-
-    triedCache = true;
-    showLoader('Loading ' + pretty(game) + ' from saved files\u2026', false);
-    loadFromCache(game).then(ok => {
-      if (!ok && current === game) showLoader(FAIL_TEXT, true);
-    });
-  });
-
-  $('backBtn').onclick = () => {
-    current = null;
-    viaCache = false;
-    frame.removeAttribute('srcdoc');
-    frame.src = 'about:blank';
-    overlay.style.display = 'none';
-    loader.style.display = 'none';
-    document.body.style.overflow = '';
-    setTimeout(revokeBlobs, 500);
-  };
-
-  $('fileInput').addEventListener('change', e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      current = null;
-      viaCache = false;
-      openOverlay();
-      loader.style.display = 'none';
-      frame.removeAttribute('srcdoc');
-      frame.src = URL.createObjectURL(new Blob([reader.result], { type: 'text/html' }));
-      e.target.value = '';
-    };
-    reader.readAsText(file);
-  });
-
-  // ----- Download panel -----
-  const eta = { active: false, rem: null, at: 0 };
-  let t0 = 0;
-
-  function setPanel(title, sub, pct, busy) {
-    $('pTitle').textContent = title;
-    $('pSub').textContent = sub;
-    $('pFill').style.width = pct + '%';
-    panel.classList.toggle('busy', !!busy);
-  }
-
-  function renderEta() {
-    if (!eta.active) return;
-    const out = $('pEta');
-    if (eta.rem == null) { out.textContent = 'Estimating time\u2026'; return; }
-    const left = Math.max(0, eta.rem - (Date.now() - eta.at) / 1000);
-    out.textContent = left < 2 ? 'Almost done' : 'About ' + fmtTime(left) + ' remaining';
-  }
-  setInterval(renderEta, 1000);
-
-  (async () => {
-    const cache = await getCache();
-    if (!cache) { setPanel('Offline saving unavailable', 'This browser does not support offline storage.', 0, false); return; }
-    let n = 0;
-    for (const g of games) {
-      if (await cache.match(urlOf(g), { ignoreSearch: true })) { mark(g, 'ok'); n++; }
-    }
-    if (!eta.active) {
-      setPanel(n === games.length ? 'All games are saved for offline use' : 'Checking for new games\u2026',
-               n + ' of ' + games.length + ' saved on this device', Math.round(n / games.length * 100), false);
-    }
-  })();
-
-  try {
-    const bc = new BroadcastChannel('games-sync');
-    bc.onmessage = ev => {
-      const d = ev.data || {};
-
-      if (d.type === 'game') mark(d.name, d.ok ? 'ok' : 'missing');
-
-      if (d.type === 'start') {
-        eta.active = d.total > 0;
-        eta.rem = null;
-        t0 = d.startedAt || Date.now();
-        if (d.total > 0) setPanel('Downloading games for offline use', '0 of ' + d.total + ' new games', 0, true);
-        else setPanel('Verifying saved games\u2026', d.cached + ' games already saved', 100, true);
-        renderEta();
-      }
-
-      if (d.type === 'progress') {
-        if (!t0) t0 = d.startedAt || Date.now();
-        eta.active = true;
-        const elapsed = Math.max(0.5, (Date.now() - t0) / 1000);
-        if (d.done >= 3 && d.done < d.total) {
-          const fresh = (d.total - d.done) * elapsed / d.done;
-          if (eta.rem == null) eta.rem = fresh;
-          else eta.rem = Math.max(0, eta.rem - (Date.now() - eta.at) / 1000) * 0.5 + fresh * 0.5;
-          eta.at = Date.now();
-        }
-        let sub = d.done + ' of ' + d.total + ' new games';
-        if (d.bytes) sub += ' \u00b7 ' + fmtBytes(d.bytes) + ' downloaded \u00b7 ' + fmtBytes(d.bytes / elapsed) + '/s';
-        setPanel('Downloading games for offline use', sub, Math.round(d.done / d.total * 100), true);
-        renderEta();
-      }
-
-      if (d.type === 'done') {
-        eta.active = false;
-        const msg = d.ok + ' of ' + d.total + ' games ready' + (d.failed ? ' \u00b7 ' + d.failed + ' not found' : '');
-        setPanel('Ready for offline use', msg, 100, false);
-        $('pEta').textContent = d.bytes ? fmtBytes(d.bytes) + ' downloaded' : 'Complete';
-        panel.classList.add('done');
-      }
-    };
-  } catch (e) {}
-
-  updateCounts();
-}
-
-const CATALOG_CSS = `
-  :root { --bg:#0b0e14; --surface:#121722; --surface2:#171d2b; --border:#232b3b; --text:#e6eaf2;
-          --muted:#8a94a8; --accent:#5b8cff; --accent2:#7c5cff; --ok:#34d399; --bad:#f87171; }
-  * { box-sizing:border-box; }
-  body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text);
-         margin:0; padding:0 20px 60px; }
-  .wrap { max-width:1040px; margin:0 auto; }
-  .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:22px 0 18px; }
-  .brand { display:flex; align-items:center; gap:12px; }
-  .logo { width:38px; height:38px; border-radius:10px; display:flex; align-items:center; justify-content:center;
-          background:linear-gradient(135deg,var(--accent),var(--accent2)); }
-  .logo svg { width:22px; height:22px; fill:#fff; }
-  h1 { font-size:1.25rem; margin:0; font-weight:700; letter-spacing:-.01em; }
-  .tag { color:var(--muted); font-size:.82rem; margin-top:2px; }
-  .stat { background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:7px 14px;
-          font-size:.82rem; color:var(--muted); white-space:nowrap; }
-  .stat b { color:var(--text); margin-left:4px; }
-
-  .panel { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:22px; }
-  .panel-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:14px; flex-wrap:wrap; }
-  #pTitle { font-weight:600; font-size:.98rem; }
-  #pSub { color:var(--muted); font-size:.82rem; margin-top:4px; }
-  #pEta { color:var(--text); font-size:.9rem; font-weight:600; text-align:right; }
-  .bar { height:8px; background:var(--surface2); border-radius:999px; overflow:hidden; }
-  #pFill { height:100%; width:0; border-radius:999px; transition:width .4s ease;
-           background:linear-gradient(90deg,var(--accent),var(--accent2)); }
-  .panel.busy #pFill { background-size:200% 100%; animation:shimmer 1.6s linear infinite;
-                       background-image:linear-gradient(90deg,var(--accent),var(--accent2),var(--accent)); }
-  .panel.done #pFill { background:var(--ok); }
-  @keyframes shimmer { from { background-position:0 0; } to { background-position:-200% 0; } }
-
-  .toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
-  .search { position:relative; flex:1 1 260px; }
-  .search svg { position:absolute; left:14px; top:50%; transform:translateY(-50%); width:16px; height:16px; fill:var(--muted); }
-  #searchInput { width:100%; padding:11px 16px 11px 40px; font-size:.95rem; background:var(--surface);
-                 border:1px solid var(--border); border-radius:10px; color:var(--text); outline:none; }
-  #searchInput:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(91,140,255,.15); }
-  .upload { display:inline-flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border);
-            color:var(--text); padding:10px 14px; border-radius:10px; cursor:pointer; font-size:.88rem; font-weight:600;
-            font-family:inherit; }
-  .upload:hover { border-color:var(--accent); }
-  .upload svg { width:16px; height:16px; fill:currentColor; }
-  #fileInput { display:none; }
-
-  .chips { display:flex; gap:8px; margin-bottom:18px; flex-wrap:wrap; }
-  .chip { background:transparent; border:1px solid var(--border); color:var(--muted); padding:6px 14px;
-          border-radius:999px; font-size:.82rem; font-weight:600; cursor:pointer; font-family:inherit; }
-  .chip:hover { color:var(--text); }
-  .chip.active { background:var(--surface2); color:var(--text); border-color:var(--accent); }
-
-  .game-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:12px; }
-  .game-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px 14px;
-               display:flex; align-items:center; gap:12px; transition:border-color .15s, transform .15s; }
-  .game-card:hover { border-color:#34415a; transform:translateY(-1px); }
-  .game-card.missing { opacity:.55; }
-  .avatar { width:40px; height:40px; border-radius:10px; flex-shrink:0; display:flex; align-items:center;
-            justify-content:center; font-weight:700; font-size:1.05rem; color:#fff; }
-  .info { flex:1; min-width:0; }
-  .name { font-size:.93rem; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .sub { font-size:.75rem; color:var(--muted); margin-top:3px; }
-  .game-card.ok .sub { color:var(--ok); }
-  .game-card.missing .sub { color:var(--bad); }
-  .play { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; border:0; padding:8px 18px;
-          border-radius:8px; cursor:pointer; font-weight:600; font-size:.85rem; flex-shrink:0; font-family:inherit; }
-  .play:hover { filter:brightness(1.12); }
-  #empty { display:none; text-align:center; color:var(--muted); padding:50px 0; }
-
-  #ver { position:fixed; right:12px; bottom:10px; z-index:5; font-size:.72rem; color:var(--muted);
-         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
-
-  #gameOverlay { display:none; position:fixed; inset:0; background:#000; z-index:99990; }
-  #gameFrame { width:100%; height:100%; border:none; display:block; }
-  #loader { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center;
-            gap:18px; background:var(--bg); color:var(--muted); font-size:1rem; text-align:center; padding:30px; z-index:1; }
-  #spinner { width:34px; height:34px; border:3px solid var(--border); border-top-color:var(--accent);
-             border-radius:50%; animation:spin .8s linear infinite; }
-  @keyframes spin { to { transform:rotate(360deg); } }
-  #backBtn { position:fixed; top:12px; left:12px; z-index:2147483647; width:14px; height:14px;
-             background:#3b82f6; border-radius:4px; cursor:pointer; display:flex; align-items:center;
-             overflow:hidden; transition:all .3s; border:1px solid rgba(255,255,255,.2); user-select:none; }
-  #backBtn:hover { width:145px; height:38px; background:#2563eb; border-radius:8px; padding-left:12px; }
-  #backBtn span { color:#fff; font-weight:600; white-space:nowrap; }
-  #backBtn .t { opacity:0; margin-left:8px; font-size:.85rem; transition:opacity .2s .05s; }
-  #backBtn:hover .t { opacity:1; }
-  @media (max-width:560px) { .stat { display:none; } }
-`;
-
-const CATALOG_BODY = `
-  <div class="wrap">
-    <div class="topbar">
-      <div class="brand">
-        <div class="logo"><svg viewBox="0 0 24 24"><path d="M7 6h10a5 5 0 0 1 4.8 6.4l-1 3.5a3 3 0 0 1-5 1.2L14.4 15h-4.8l-1.4 2.1a3 3 0 0 1-5-1.2l-1-3.5A5 5 0 0 1 7 6zm.5 3v1.5H6V12h1.5v1.5H9V12h1.5v-1.5H9V9H7.5zm9 .5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm2 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg></div>
-        <div><h1>Game Library</h1><div class="tag">Saved to your device for offline play</div></div>
-      </div>
-      <div class="stat">Available offline<b id="statSaved">0 / 0</b></div>
-    </div>
-
-    <div class="panel" id="panel">
-      <div class="panel-top">
-        <div><div id="pTitle">Checking saved games\u2026</div><div id="pSub"></div></div>
-        <div id="pEta"></div>
-      </div>
-      <div class="bar"><div id="pFill"></div></div>
-    </div>
-
-    <div class="toolbar">
-      <div class="search">
-        <svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
-        <input type="text" id="searchInput" placeholder="Search games  (press / to focus)" autocomplete="off">
-      </div>
-      <label for="fileInput" class="upload">
-        <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18L5.3 8.7l1.4 1.4L11 5.8V16h2V5.8l4.3 4.3 1.4-1.4L12 2z"/></svg>
-        Upload .html game
-      </label>
-      <input type="file" id="fileInput" accept=".html">
-      <button class="upload" id="modeBtn" type="button">Saved-files mode: Off</button>
-    </div>
-
-    <div class="chips">
-      <button class="chip active" id="chipAll">All</button>
-      <button class="chip" id="chipOk">Saved</button>
-      <button class="chip" id="chipNo">Not saved</button>
-    </div>
-
-    <div class="game-grid" id="gameGrid"></div>
-    <div id="empty">No games match your search.</div>
-  </div>
-
-  <div id="ver"></div>
-
-  <div id="gameOverlay">
-    <div id="loader"><div id="spinner"></div><div id="loaderText"></div></div>
-    <div id="backBtn"><span>&#8592;</span><span class="t">Back to Catalog</span></div>
-    <iframe id="gameFrame" allow="fullscreen; autoplay; gamepad"></iframe>
-  </div>
-`;
-
-// ---------- Launcher: opens about:blank containing a full-screen frame of the real site page ----------
-function launchCloak() {
-  const win = window.open('about:blank', '_blank');
-  if (!win) return false;
-
-  const hubUrl = new URL('./?hub', location.href).href;
-  const doc = win.document;
-  doc.open();
-  doc.write(
-    '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
-    '<title>Google Classroom</title>' +
-    '<link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">' +
-    '<style>html,body{margin:0;height:100%;background:#0b0e14}iframe{border:0;width:100%;height:100%;display:block}</style>' +
-    '</head><body><iframe src="' + hubUrl + '" allow="fullscreen; autoplay; gamepad"></iframe></body></html>'
-  );
-  doc.close();
-
-  window.location.replace(CLASSROOM);
-  return true;
-}
-
-// ---------- Decide what this page is ----------
-const IS_HUB = /[?&]hub(&|=|$)/.test(location.search);
-
-if (IS_HUB) {
-  // Normal page of the site: show the game library
-  document.body.className = '';
-  const m = document.getElementById('msg');
-  if (m) m.remove();
-  const st = document.createElement('style');
-  st.textContent = CATALOG_CSS;
-  document.head.appendChild(st);
-  document.body.insertAdjacentHTML('afterbegin', CATALOG_BODY);
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  }
-  bootCatalog(games, BASE, CACHE_NAME, APP_VERSION);
-} else {
-  // Launcher: try automatically; if the popup is blocked, show a button (a click counts as a gesture)
-  if (!launchCloak()) {
-    document.getElementById('msg').style.display = 'block';
-    document.getElementById('launchBtn').onclick = launchCloak;
-  }
-}
-</script>
-</body>
-</html>
+    const
