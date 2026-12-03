@@ -1,4 +1,4 @@
-const VERSION = '1.6';     // must match APP_VERSION in index.html
+const VERSION = '1.7';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
@@ -28,8 +28,17 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
+  // Tiny test page the game library uses to check (and wake) this worker
+  if (url.pathname.endsWith('/__sw-ping')) {
+    e.respondWith(new Response(
+      '<!doctype html><meta charset="utf-8"><title>ok</title>SW ' + VERSION,
+      { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+    ));
+    return;
+  }
+
   const inGames = url.pathname.includes('/offline/');
-  // Site pages (the launcher and the game library) go network first so updates arrive.
+  // The launcher page goes network first so updates arrive.
   // Games and everything they load use the saved copy first.
   const isPage = req.mode === 'navigate' && !inGames;
   e.respondWith(isPage ? networkFirst(req) : cacheFirst(req, url));
@@ -98,7 +107,7 @@ async function sliceResponse(hit, range) {
   });
 }
 
-// Site pages: network first (so updates arrive), saved copy if offline or slow
+// Launcher page: network first (so updates arrive), saved copy if offline or slow
 async function networkFirst(req) {
   const cache = await caches.open(CACHE);
   try {
@@ -120,7 +129,6 @@ async function networkFirst(req) {
 self.addEventListener('message', e => {
   const d = e.data || {};
 
-  // Wake-up check: the page uses this to make sure the worker is running
   if (d.type === 'ping') {
     if (e.ports && e.ports[0]) e.ports[0].postMessage({ version: VERSION });
     return;
