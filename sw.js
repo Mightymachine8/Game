@@ -1,4 +1,4 @@
-const VERSION = '1.5';     // must match APP_VERSION in index.html
+const VERSION = '1.6';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
@@ -28,8 +28,11 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
-  const isGameFile = url.pathname.includes('/offline/') || req.destination !== 'document';
-  e.respondWith(isGameFile ? cacheFirst(req, url) : networkFirst(req));
+  const inGames = url.pathname.includes('/offline/');
+  // Site pages (the launcher and the game library) go network first so updates arrive.
+  // Games and everything they load use the saved copy first.
+  const isPage = req.mode === 'navigate' && !inGames;
+  e.respondWith(isPage ? networkFirst(req) : cacheFirst(req, url));
 });
 
 function cleanKey(url) {
@@ -95,7 +98,7 @@ async function sliceResponse(hit, range) {
   });
 }
 
-// Main page: network first (so updates arrive), saved copy if offline or slow
+// Site pages: network first (so updates arrive), saved copy if offline or slow
 async function networkFirst(req) {
   const cache = await caches.open(CACHE);
   try {
@@ -129,7 +132,6 @@ self.addEventListener('message', e => {
 });
 
 // ---------- Automatic background download ----------
-// Run fn over every item with a fixed number of parallel workers
 async function runPool(list, size, fn) {
   const queue = [...list];
   const worker = async () => {
