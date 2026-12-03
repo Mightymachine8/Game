@@ -1,4 +1,5 @@
-const CACHE = 'games-v2'; // must match CACHE_NAME in index.html
+const VERSION = '1.3';     // must match APP_VERSION in index.html
+const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
 let lastProgress = null;
@@ -38,12 +39,27 @@ function cleanKey(url) {
   return u.href;
 }
 
+// Find a saved file even if the address is written slightly differently
+async function findCached(cache, key) {
+  let hit = await cache.match(key, { ignoreSearch: true });
+  if (hit) return hit;
+  let want = '';
+  try { want = decodeURIComponent(new URL(key).pathname); } catch (err) { return null; }
+  const keys = await cache.keys();
+  for (const r of keys) {
+    try {
+      if (decodeURIComponent(new URL(r.url).pathname) === want) return await cache.match(r);
+    } catch (err) {}
+  }
+  return null;
+}
+
 // Saved copy first; network only if it was never saved
 async function cacheFirst(req, url) {
   const cache = await caches.open(CACHE);
   const key = cleanKey(url);
   const range = req.headers.get('range');
-  let hit = await cache.match(key, { ignoreSearch: true });
+  let hit = await findCached(cache, key);
 
   if (!hit) {
     try {
@@ -97,14 +113,22 @@ async function networkFirst(req) {
   }
 }
 
-// ---------- Automatic background download ----------
+// ---------- Messages from the page ----------
 self.addEventListener('message', e => {
   const d = e.data || {};
+
+  // Wake-up check: the page uses this to make sure the worker is running
+  if (d.type === 'ping') {
+    if (e.ports && e.ports[0]) e.ports[0].postMessage({ version: VERSION });
+    return;
+  }
+
   if (d.type === 'sync' && Array.isArray(d.games) && d.base) {
     e.waitUntil(syncAll(d.games, d.base));
   }
 });
 
+// ---------- Automatic background download ----------
 // Run fn over every item with a fixed number of parallel workers
 async function runPool(list, size, fn) {
   const queue = [...list];
