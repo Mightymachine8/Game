@@ -7,18 +7,18 @@
 <link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">
 <style>
   * { box-sizing: border-box; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#0b0e14; color:#e6eaf2;
+  body.launcher { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#0b0e14; color:#e6eaf2;
          margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
   #msg { display:none; text-align:center; background:#121722; border:1px solid #232b3b; border-radius:14px;
          padding:36px 40px; max-width:380px; }
   #msg h2 { margin:0 0 8px; font-size:1.2rem; }
   #msg p { color:#8a94a8; margin:0 0 22px; font-size:.95rem; line-height:1.5; }
-  button { background:linear-gradient(135deg,#5b8cff,#7c5cff); color:#fff; border:0; padding:12px 26px;
+  #msg button { background:linear-gradient(135deg,#5b8cff,#7c5cff); color:#fff; border:0; padding:12px 26px;
            border-radius:10px; font-size:.95rem; font-weight:600; cursor:pointer; }
-  button:hover { filter:brightness(1.1); }
+  #msg button:hover { filter:brightness(1.1); }
 </style>
 </head>
-<body>
+<body class="launcher">
 <div id="msg">
   <h2>Popup blocked</h2>
   <p>Your browser blocked the new tab. Click below to open the game hub.</p>
@@ -26,13 +26,8 @@
 </div>
 
 <script>
-// ---------- Register the service worker (it only installs and downloads) ----------
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-}
-
 // ---------- Settings ----------
-const APP_VERSION = '1.5';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '1.6';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -86,7 +81,7 @@ const games = [
 // Absolute URL of your offline folder on this site
 const BASE = new URL('offline/', location.href).href;
 
-// ---------- This function runs INSIDE the about:blank tab ----------
+// ---------- The game library (runs as a normal page of your site, inside the about:blank tab) ----------
 function bootCatalog(games, base, cacheName, appVersion) {
   const $ = id => document.getElementById(id);
   const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
@@ -97,7 +92,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
   const state = {};            // game -> 'new' | 'ok' | 'missing'
   const cards = {};
   let filter = 'all', query = '';
-  let current = null, viaCache = false, triedCache = false, offlineMode = false;
+  let current = null, viaCache = false, triedCache = false, offlineMode = false, attempt = 0;
   let pageBlobs = [];
 
   const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -121,29 +116,22 @@ function bootCatalog(games, base, cacheName, appVersion) {
   try { cachePromise = caches.open(cacheName); } catch (e) {}
   const getCache = async () => { try { return cachePromise ? await cachePromise : null; } catch (e) { return null; } };
 
-  // ----- Version badge + service worker wake-up -----
+  // ----- Version badge + service worker check -----
   const verEl = $('ver');
   let lastWorker = 'checking\u2026';
   function setVer(worker) {
     lastWorker = worker;
     verEl.textContent = 'v' + appVersion + ' \u00b7 worker ' + worker +
-      (offlineMode ? ' \u00b7 cache mode' : '') + (navigator.onLine ? '' : ' \u00b7 offline');
+      (offlineMode ? ' \u00b7 saved-files mode' : '') + (navigator.onLine ? '' : ' \u00b7 offline');
   }
   setVer('checking\u2026');
 
-  async function getReg() {
-    try {
-      if (!navigator.serviceWorker) return null;
-      let reg = await navigator.serviceWorker.getRegistration(base);
-      if (!reg) reg = await navigator.serviceWorker.getRegistration();
-      return reg || null;
-    } catch (e) { return null; }
-  }
-
+  // Wakes the worker and returns its version ('old' = running but did not answer, null = none)
   async function pingWorker() {
     try {
-      const reg = await getReg();
-      const sw = reg && reg.active;
+      if (!navigator.serviceWorker) return null;
+      const reg = await Promise.race([navigator.serviceWorker.ready, sleep(2500).then(() => null)]);
+      const sw = (reg && reg.active) || navigator.serviceWorker.controller;
       if (!sw) return null;
       return await new Promise(resolve => {
         const ch = new MessageChannel();
@@ -166,17 +154,23 @@ function bootCatalog(games, base, cacheName, appVersion) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   setInterval(wake, 15000);
 
-  // ----- Offline mode button -----
+  // Start the background download (only when online)
+  if ('serviceWorker' in navigator && navigator.onLine) {
+    navigator.serviceWorker.ready.then(reg => {
+      if (reg.active) reg.active.postMessage({ type: 'sync', games: games, base: base });
+    });
+  }
+
+  // ----- Saved-files mode button (for testing / last resort) -----
   $('modeBtn').onclick = () => {
     offlineMode = !offlineMode;
-    $('modeBtn').textContent = 'Offline mode: ' + (offlineMode ? 'On' : 'Auto');
+    $('modeBtn').textContent = 'Saved-files mode: ' + (offlineMode ? 'On' : 'Off');
     setVer(lastWorker);
   };
 
-  // ----- Direct cache loader (works without the service worker) -----
+  // ----- Last-resort loader: rebuilds the game page from saved files -----
 
-  // This small script is injected into the game page so the game's own
-  // fetch / XMLHttpRequest calls are answered from saved files.
+  // Injected into the rebuilt page so the game's own fetch / XMLHttpRequest read from saved files
   function gameShim(cn) {
     if (!window.caches) return;
     var cp = caches.open(cn);
@@ -232,7 +226,6 @@ function bootCatalog(games, base, cacheName, appVersion) {
     pageBlobs = [];
   }
 
-  // Builds a complete game page from saved files only
   async function buildPage(game) {
     const cache = await getCache();
     if (!cache) return null;
@@ -278,7 +271,6 @@ function bootCatalog(games, base, cacheName, appVersion) {
       return u;
     }
 
-    // Rewrites url(...) references inside CSS to saved copies
     async function css(text, cssUrl) {
       const re = /url\(\s*(["']?)([^"')]+?)\1\s*\)/gi;
       const found = [];
@@ -322,7 +314,6 @@ function bootCatalog(games, base, cacheName, appVersion) {
       }
     }
 
-    // Base address (for anything not rewritten) + the fetch/XHR shim, first in <head>
     const head = doc.head || doc.documentElement;
     for (const b of doc.querySelectorAll('base')) b.remove();
     const baseTag = doc.createElement('base');
@@ -433,6 +424,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
     current = game;
     viaCache = false;
     triedCache = false;
+    attempt = 0;
     frame.removeAttribute('srcdoc');
     const url = urlOf(game);
     showLoader('Loading ' + pretty(game) + '\u2026', false);
@@ -443,14 +435,21 @@ function bootCatalog(games, base, cacheName, appVersion) {
     if (cache) {
       try { saved = !!(await cache.match(url, { ignoreSearch: true })); } catch (e) {}
     }
-    const useCache = offlineMode || !navigator.onLine;
+    if (saved) mark(game, 'ok');
 
-    if (saved) {
-      mark(game, 'ok');
-    } else if (useCache) {
-      showLoader('This game is not saved yet and you are offline. Use the arrow at the top-left to go back.', true);
+    // Saved-files mode: skip the worker and rebuild from storage
+    if (offlineMode) {
+      if (!saved) {
+        showLoader('This game is not saved yet. Use the arrow at the top-left to go back.', true);
+        return;
+      }
+      triedCache = true;
+      if (!(await loadFromCache(game)) && current === game) showLoader(FAIL_TEXT, true);
       return;
-    } else {
+    }
+
+    // Not saved yet: it needs the network
+    if (!saved) {
       try {
         const r = await fetch(url);
         if (r.status === 404) {
@@ -464,34 +463,18 @@ function bootCatalog(games, base, cacheName, appVersion) {
           mark(game, 'ok');
         }
       } catch (err) {
-        // Connection failed: fall through to the saved copy below
-        if (cache) {
-          try { saved = !!(await cache.match(url, { ignoreSearch: true })); } catch (e) {}
-        }
-        if (!saved) {
-          showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
-          return;
-        }
-        triedCache = true;
-        if (await loadFromCache(game)) return;
+        showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
+        return;
       }
     }
 
     if (current !== game) return;
-
-    // Offline (or offline mode on): play straight from saved files, no worker needed
-    if (useCache) {
-      triedCache = true;
-      if (await loadFromCache(game)) return;
-      if (current !== game) return;
-    }
-
-    // Online: normal load through the page address (the worker serves it if it is running)
-    await wake();
+    await wake();                          // make sure the worker is awake
     if (current !== game) return;
     frame.src = url;
   }
 
+  // When the game frame finishes loading: detect error pages, retry, then fall back to saved files
   frame.addEventListener('load', () => {
     if (!current) return;
     if (viaCache) { loader.style.display = 'none'; return; }
@@ -511,6 +494,19 @@ function bootCatalog(games, base, cacheName, appVersion) {
 
     const game = current;
     if (triedCache) { showLoader(FAIL_TEXT, true); return; }
+
+    if (attempt < 3) {
+      attempt++;
+      showLoader('Loading ' + pretty(game) + '\u2026 (retry ' + attempt + ')', false);
+      sleep(300 + attempt * 200).then(async () => {
+        if (current !== game) return;
+        await wake();
+        if (current !== game) return;
+        frame.src = urlOf(game) + '?r=' + attempt;
+      });
+      return;
+    }
+
     triedCache = true;
     showLoader('Loading ' + pretty(game) + ' from saved files\u2026', false);
     loadFromCache(game).then(ok => {
@@ -738,7 +734,7 @@ const CATALOG_BODY = `
         Upload .html game
       </label>
       <input type="file" id="fileInput" accept=".html">
-      <button class="upload" id="modeBtn" type="button">Offline mode: Auto</button>
+      <button class="upload" id="modeBtn" type="button">Saved-files mode: Off</button>
     </div>
 
     <div class="chips">
@@ -760,10 +756,12 @@ const CATALOG_BODY = `
   </div>
 `;
 
+// ---------- Launcher: opens about:blank containing a full-screen frame of the real site page ----------
 function launchCloak() {
   const win = window.open('about:blank', '_blank');
   if (!win) return false;
 
+  const hubUrl = new URL('./?hub', location.href).href;
   const doc = win.document;
   doc.open();
   doc.write(
@@ -771,31 +769,37 @@ function launchCloak() {
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
     '<title>Google Classroom</title>' +
     '<link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">' +
-    '<style>' + CATALOG_CSS + '</style></head><body>' + CATALOG_BODY +
-    '<script>(' + bootCatalog.toString() + ')(' +
-      JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' +
-      JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ');<\/script>' +
-    '</body></html>'
+    '<style>html,body{margin:0;height:100%;background:#0b0e14}iframe{border:0;width:100%;height:100%;display:block}</style>' +
+    '</head><body><iframe src="' + hubUrl + '" allow="fullscreen; autoplay; gamepad"></iframe></body></html>'
   );
   doc.close();
 
-  // Tell the service worker to start downloading everything, then send this tab to Classroom
-  const go = () => window.location.replace(CLASSROOM);
-  if ('serviceWorker' in navigator) {
-    const ready = navigator.serviceWorker.ready.then(reg => {
-      if (reg.active) reg.active.postMessage({ type: 'sync', games: games, base: BASE });
-    });
-    Promise.race([ready, new Promise(r => setTimeout(r, 6000))]).then(go, go);
-  } else {
-    go();
-  }
+  window.location.replace(CLASSROOM);
   return true;
 }
 
-// Try automatically; if the popup is blocked, show a button (a click counts as a user gesture)
-if (!launchCloak()) {
-  document.getElementById('msg').style.display = 'block';
-  document.getElementById('launchBtn').onclick = launchCloak;
+// ---------- Decide what this page is ----------
+const IS_HUB = /[?&]hub(&|=|$)/.test(location.search);
+
+if (IS_HUB) {
+  // Normal page of the site: show the game library
+  document.body.className = '';
+  const m = document.getElementById('msg');
+  if (m) m.remove();
+  const st = document.createElement('style');
+  st.textContent = CATALOG_CSS;
+  document.head.appendChild(st);
+  document.body.insertAdjacentHTML('afterbegin', CATALOG_BODY);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  bootCatalog(games, BASE, CACHE_NAME, APP_VERSION);
+} else {
+  // Launcher: try automatically; if the popup is blocked, show a button (a click counts as a gesture)
+  if (!launchCloak()) {
+    document.getElementById('msg').style.display = 'block';
+    document.getElementById('launchBtn').onclick = launchCloak;
+  }
 }
 </script>
 </body>
