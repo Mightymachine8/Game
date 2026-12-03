@@ -32,6 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
+const APP_VERSION = '1.3';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -86,7 +87,7 @@ const games = [
 const BASE = new URL('offline/', location.href).href;
 
 // ---------- This function runs INSIDE the about:blank tab ----------
-function bootCatalog(games, base, cacheName) {
+function bootCatalog(games, base, cacheName, appVersion) {
   const $ = id => document.getElementById(id);
   const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
   const grid = $('gameGrid'), overlay = $('gameOverlay'), frame = $('gameFrame');
@@ -96,9 +97,11 @@ function bootCatalog(games, base, cacheName) {
   const state = {};            // game -> 'new' | 'ok' | 'missing'
   const cards = {};
   let filter = 'all', query = '';
+  let current = null, attempt = 0;
 
   const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const urlOf = g => base + encodeURIComponent(g) + '.html';
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   function fmtTime(s) {
     s = Math.max(0, Math.round(s));
@@ -116,6 +119,28 @@ function bootCatalog(games, base, cacheName) {
   let cachePromise = null;
   try { cachePromise = caches.open(cacheName); } catch (e) {}
   const getCache = async () => { try { return cachePromise ? await cachePromise : null; } catch (e) { return null; } };
+
+  // ----- Version badge + service worker check -----
+  const verEl = $('ver');
+  function setVer(worker) { verEl.textContent = 'v' + appVersion + ' \u00b7 worker ' + worker; }
+  setVer('checking\u2026');
+
+  // Wakes the service worker and returns its version (or null)
+  async function pingWorker() {
+    try {
+      if (!navigator.serviceWorker) return null;
+      const reg = await Promise.race([navigator.serviceWorker.ready, sleep(2000).then(() => null)]);
+      const sw = reg && reg.active;
+      if (!sw) return null;
+      return await new Promise(resolve => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = ev => resolve((ev.data && ev.data.version) || 'old');
+        sw.postMessage({ type: 'ping' }, [ch.port2]);
+        setTimeout(() => resolve(null), 1500);
+      });
+    } catch (e) { return null; }
+  }
+  pingWorker().then(v => setVer(v || 'not ready'));
 
   // ----- Cards -----
   games.forEach(game => {
@@ -199,6 +224,8 @@ function bootCatalog(games, base, cacheName) {
   function openOverlay() { overlay.style.display = 'block'; document.body.style.overflow = 'hidden'; }
 
   async function play(game) {
+    current = game;
+    attempt = 0;
     const url = urlOf(game);
     showLoader('Loading ' + pretty(game) + '\u2026', false);
     openOverlay();
@@ -215,6 +242,7 @@ function bootCatalog(games, base, cacheName) {
       try {
         const r = await fetch(url);
         if (r.status === 404) {
+          current = null;
           mark(game, 'missing');
           showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
           return;
@@ -227,14 +255,43 @@ function bootCatalog(games, base, cacheName) {
         // Offline: don't give up here. Let the service worker try its saved copy.
       }
     }
+
+    if (current !== game) return;          // user went back while we were checking
+    await pingWorker();                    // make sure the service worker is awake
+    if (current !== game) return;
     frame.src = url;
   }
 
+  // Called when the game frame finishes loading: detect error pages and retry automatically
   frame.addEventListener('load', () => {
-    if (frame.src && frame.src !== 'about:blank') loader.style.display = 'none';
+    if (!current) return;
+    let bad = false;
+    try {
+      const body = frame.contentDocument && frame.contentDocument.body;
+      const txt = body ? (body.innerText || '').trim() : '';
+      if (/^(Not saved yet and no connection|Offline and not saved yet)/.test(txt)) bad = true;
+    } catch (e) {
+      bad = true;                          // browser error page (not readable)
+    }
+    if (!bad) { loader.style.display = 'none'; return; }
+
+    const game = current;
+    if (attempt < 10) {
+      attempt++;
+      showLoader('Loading ' + pretty(game) + '\u2026 (retry ' + attempt + ')', false);
+      sleep(300 + attempt * 150).then(async () => {
+        if (current !== game) return;
+        await pingWorker();
+        if (current !== game) return;
+        frame.src = urlOf(game) + '?r=' + attempt;
+      });
+    } else {
+      showLoader('Could not load this game offline. Make sure it finished saving while online, then try again. Use the arrow at the top-left to go back.', true);
+    }
   });
 
   $('backBtn').onclick = () => {
+    current = null;
     frame.src = 'about:blank';
     overlay.style.display = 'none';
     loader.style.display = 'none';
@@ -246,6 +303,7 @@ function bootCatalog(games, base, cacheName) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      current = null;
       openOverlay();
       loader.style.display = 'none';
       frame.src = URL.createObjectURL(new Blob([reader.result], { type: 'text/html' }));
@@ -398,6 +456,9 @@ const CATALOG_CSS = `
   .play:hover { filter:brightness(1.12); }
   #empty { display:none; text-align:center; color:var(--muted); padding:50px 0; }
 
+  #ver { position:fixed; right:12px; bottom:10px; z-index:5; font-size:.72rem; color:var(--muted);
+         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
+
   #gameOverlay { display:none; position:fixed; inset:0; background:#000; z-index:99990; }
   #gameFrame { width:100%; height:100%; border:none; display:block; }
   #loader { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center;
@@ -455,6 +516,8 @@ const CATALOG_BODY = `
     <div id="empty">No games match your search.</div>
   </div>
 
+  <div id="ver"></div>
+
   <div id="gameOverlay">
     <div id="loader"><div id="spinner"></div><div id="loaderText"></div></div>
     <div id="backBtn"><span>&#8592;</span><span class="t">Back to Catalog</span></div>
@@ -475,7 +538,8 @@ function launchCloak() {
     '<link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">' +
     '<style>' + CATALOG_CSS + '</style></head><body>' + CATALOG_BODY +
     '<script>(' + bootCatalog.toString() + ')(' +
-      JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' + JSON.stringify(CACHE_NAME) + ');<\/script>' +
+      JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' +
+      JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ');<\/script>' +
     '</body></html>'
   );
   doc.close();
