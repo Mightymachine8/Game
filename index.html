@@ -210,7 +210,7 @@
         </header>
 
         <div class="actions-bar">
-            <button class="btn" onclick="openAboutBlankCloak()">🚀 Open Catalog in about:blank</button>
+            <button class="btn" onclick="openAboutBlankCloak()">🚀 Launch in about:blank</button>
             <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
             <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
         </div>
@@ -335,21 +335,18 @@
             reader.readAsText(file);
         }
 
-        // Manual button click instead of auto-opening on page load (removes pop-up block notification)
+        // Clean user-triggered about:blank cloak without annoying alerts/pop-up errors
         function openAboutBlankCloak() {
             const win = window.open('about:blank', '_blank');
-            if (!win) {
-                alert("Pop-up blocked! Please click 'Always allow pop-ups' in your browser address bar.");
-                return;
+            if (win) {
+                const docHtml = document.documentElement.outerHTML;
+                const baseTag = `<base href="${window.location.href}">`;
+                const injectedHtml = docHtml.replace('<head>', `<head>${baseTag}`);
+
+                win.document.open();
+                win.document.write('<!DOCTYPE html>' + injectedHtml);
+                win.document.close();
             }
-
-            const docHtml = document.documentElement.outerHTML;
-            const baseTag = `<base href="${window.location.href}">`;
-            const injectedHtml = docHtml.replace('<head>', `<head>${baseTag}`);
-
-            win.document.open();
-            win.document.write('<!DOCTYPE html>' + injectedHtml);
-            win.document.close();
         }
 
         window.addEventListener('DOMContentLoaded', () => {
