@@ -152,20 +152,6 @@
             display: block;
         }
 
-        /* Loading indicator */
-        #gameLoader {
-            position: fixed;
-            inset: 0;
-            background: #0f111a;
-            color: #fff;
-            display: none;
-            justify-content: center;
-            align-items: center;
-            font-size: 1.2rem;
-            font-weight: bold;
-            z-index: 99989;
-        }
-
         /* Tiny blue box expanding back button overlay */
         .expanding-back-btn {
             position: fixed;
@@ -234,9 +220,6 @@
         <div class="game-grid" id="gameGrid"></div>
     </div>
 
-    <!-- Loading Screen -->
-    <div id="gameLoader">Loading Game...</div>
-
     <!-- Overlay layer for active game -->
     <div id="gameOverlay">
         <div class="expanding-back-btn" onclick="closeGameOverlay()">
@@ -294,9 +277,6 @@
             "wrestle-bros", "zombie-rush"
         ];
 
-        const baseOfflineUrl = new URL('offline/', window.location.href).href;
-        let currentBlobUrl = null;
-
         function renderGrid() {
             const grid = document.getElementById('gameGrid');
             grid.innerHTML = games.map(game => {
@@ -319,29 +299,10 @@
             }
         }
 
-        function showGameHtml(rawHtml) {
-            if (currentBlobUrl) {
-                URL.revokeObjectURL(currentBlobUrl);
-            }
-
-            let processedHtml = rawHtml;
-            if (!/<base\s/i.test(processedHtml)) {
-                if (/<head>/i.test(processedHtml)) {
-                    processedHtml = processedHtml.replace(/<head>/i, `<head><base href="${baseOfflineUrl}">`);
-                } else {
-                    processedHtml = `<base href="${baseOfflineUrl}">` + processedHtml;
-                }
-            }
-
-            const blob = new Blob([processedHtml], { type: 'text/html' });
-            currentBlobUrl = URL.createObjectURL(blob);
-
-            const loader = document.getElementById('gameLoader');
-            loader.style.display = 'none';
-
+        function launchGame(gamePath) {
             const overlay = document.getElementById('gameOverlay');
             const frame = document.getElementById('gameFrame');
-            frame.src = currentBlobUrl;
+            frame.src = gamePath;
             overlay.style.display = 'block';
             document.body.style.overflow = 'hidden';
         }
@@ -352,50 +313,33 @@
             frame.src = 'about:blank';
             overlay.style.display = 'none';
             document.body.style.overflow = '';
-            if (currentBlobUrl) {
-                URL.revokeObjectURL(currentBlobUrl);
-                currentBlobUrl = null;
-            }
-        }
-
-        async function launchGame(gamePath) {
-            const loader = document.getElementById('gameLoader');
-            loader.style.display = 'flex';
-
-            try {
-                const fullUrl = new URL(gamePath, window.location.href).href;
-                const response = await fetch(fullUrl);
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status} — File not found at ${fullUrl}`);
-                }
-                const htmlContent = await response.text();
-                showGameHtml(htmlContent);
-            } catch (err) {
-                loader.style.display = 'none';
-                alert(`Failed to load "${gamePath}".\n\nDetails: ${err.message}\n\nVerify that the folder is named "offline" (all lowercase) and the filename matches the exact capitalization on GitHub.`);
-                console.error(err);
-            }
         }
 
         function handleFileUpload(event) {
             const file = event.target.files[0];
             if (!file) return;
 
-            const loader = document.getElementById('gameLoader');
-            loader.style.display = 'flex';
-
             const reader = new FileReader();
             reader.onload = function(e) {
-                showGameHtml(e.target.result);
+                const blob = new Blob([e.target.result], { type: 'text/html' });
+                const blobUrl = URL.createObjectURL(blob);
+                
+                const overlay = document.getElementById('gameOverlay');
+                const frame = document.getElementById('gameFrame');
+                frame.src = blobUrl;
+                overlay.style.display = 'block';
+                document.body.style.overflow = 'hidden';
+
                 event.target.value = '';
             };
             reader.readAsText(file);
         }
 
+        // Manual button click instead of auto-opening on page load (removes pop-up block notification)
         function openAboutBlankCloak() {
             const win = window.open('about:blank', '_blank');
             if (!win) {
-                alert("Pop-up blocked! Please allow pop-ups for this site.");
+                alert("Pop-up blocked! Please click 'Always allow pop-ups' in your browser address bar.");
                 return;
             }
 
@@ -410,9 +354,6 @@
 
         window.addEventListener('DOMContentLoaded', () => {
             renderGrid();
-            if (window.location.href !== 'about:blank') {
-                openAboutBlankCloak();
-            }
         });
     </script>
 </body>
