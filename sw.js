@@ -1,7 +1,13 @@
-const CACHE = 'games-v1'; // must match CACHE_NAME in index.html
+const CACHE = 'games-v2'; // must match CACHE_NAME in index.html
+const bc = new BroadcastChannel('games-sync');
+let syncing = false;
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'index.html'])));
+  e.waitUntil(
+    caches.open(CACHE).then(c =>
+      Promise.all(['./', 'index.html'].map(u => c.add(u).catch(() => {})))
+    )
+  );
   self.skipWaiting();
 });
 
@@ -13,37 +19,177 @@ self.addEventListener('activate', e => {
   );
 });
 
+// ---------- Serving files ----------
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
-
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
-  // Games and their files: saved copy first, network only if not saved yet
-  if (url.pathname.includes('/offline/')) {
-    e.respondWith(
-      caches.match(req).then(hit => hit || fetch(req).then(res => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy));
-        }
-        return res;
-      }))
-    );
-    return;
+  const isGameFile = url.pathname.includes('/offline/') || req.destination !== 'document';
+  e.respondWith(isGameFile ? cacheFirst(req, url) : networkFirst(req));
+});
+
+function cleanKey(url) {
+  const u = new URL(url);
+  u.search = '';
+  u.hash = '';
+  return u.href;
+}
+
+// Saved copy first; network only if it was never saved
+async function cacheFirst(req, url) {
+  const cache = await caches.open(CACHE);
+  const key = cleanKey(url);
+  const range = req.headers.get('range');
+  let hit = await cache.match(key, { ignoreSearch: true });
+
+  if (!hit) {
+    try {
+      const res = await fetch(range ? key : req);
+      if (res.status !== 200) return res;
+      await cache.put(key, res.clone());
+      if (!range) return res;
+      hit = await cache.match(key);
+    } catch (err) {
+      return new Response('Not saved yet and no connection', { status: 504 });
+    }
+  }
+  return range ? sliceResponse(hit, range) : hit;
+}
+
+// Needed so audio/video work from saved copies
+async function sliceResponse(hit, range) {
+  const buf = await hit.arrayBuffer();
+  const size = buf.byteLength;
+  const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
+  let start = m[1] ? parseInt(m[1], 10) : 0;
+  let end = m[2] ? parseInt(m[2], 10) : size - 1;
+  if (!m[1] && m[2]) { start = Math.max(0, size - parseInt(m[2], 10)); end = size - 1; }
+  end = Math.min(end, size - 1);
+  return new Response(buf.slice(start, end + 1), {
+    status: 206,
+    statusText: 'Partial Content',
+    headers: {
+      'Content-Type': hit.headers.get('Content-Type') || 'application/octet-stream',
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + size,
+      'Content-Length': String(end - start + 1)
+    }
+  });
+}
+
+// Main page: network first (so updates arrive), saved copy if offline or slow
+async function networkFirst(req) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await Promise.race([
+      fetch(req),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))
+    ]);
+    if (res.status === 200) cache.put(req, res.clone());
+    return res;
+  } catch (err) {
+    return (await cache.match(req, { ignoreSearch: true })) ||
+           (await cache.match('index.html')) ||
+           (await cache.match('./')) ||
+           new Response('Offline and not saved yet', { status: 504 });
+  }
+}
+
+// ---------- Automatic background download ----------
+self.addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.type === 'sync' && Array.isArray(d.games) && d.base) {
+    e.waitUntil(syncAll(d.games, d.base));
+  }
+});
+
+async function syncAll(games, base) {
+  if (syncing) return;
+  syncing = true;
+  const cache = await caches.open(CACHE);
+  const scopePath = new URL(self.registration.scope).pathname;
+  const queue = [...games];
+  const total = games.length;
+  let done = 0, ok = 0, failed = 0;
+
+  const worker = async () => {
+    while (queue.length) {
+      const name = queue.shift();
+      const url = base + encodeURIComponent(name) + '.html';
+      let good = false;
+      try { good = await grab(cache, url, new Set(), 0, scopePath); } catch (err) {}
+      done++;
+      if (good) ok++; else failed++;
+      bc.postMessage({ type: 'game', name: name, ok: good });
+      bc.postMessage({ type: 'progress', done: done, total: total });
+    }
+  };
+
+  try {
+    await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+  } finally {
+    syncing = false;
+  }
+  bc.postMessage({ type: 'done', ok: ok, failed: failed, total: total });
+}
+
+// Save a file, then save the files it references (scripts, images, css, audio...)
+async function grab(cache, url, seen, depth, scopePath) {
+  const key = cleanKey(url);
+  if (seen.has(key) || seen.size > 400) return true;
+  seen.add(key);
+
+  let res = await cache.match(key);
+  if (!res) {
+    try {
+      const r = await fetch(key);
+      if (!r.ok) return false;
+      await cache.put(key, r.clone());
+      res = r;
+    } catch (err) {
+      return false;
+    }
   }
 
-  // Everything else (the main page): network first, saved copy when offline
-  e.respondWith(
-    fetch(req)
-      .then(res => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then(r => r || caches.match('index.html')))
-  );
-});
+  if (depth >= 4) return true;
+  const type = res.headers.get('content-type') || '';
+  if (!/html|css|javascript|ecmascript/i.test(type)) return true;
+
+  let text = '';
+  try { text = await res.text(); } catch (err) { return true; }
+
+  const refs = findRefs(text, key, scopePath);
+  await Promise.all(refs.map(r => grab(cache, r, seen, depth + 1, scopePath).catch(() => false)));
+  return true;
+}
+
+function findRefs(text, baseUrl, scopePath) {
+  const out = new Set();
+  const add = raw => {
+    if (!raw) return;
+    raw = raw.trim();
+    if (!raw || /^(data:|blob:|javascript:|mailto:|#)/i.test(raw)) return;
+    try {
+      const u = new URL(raw, baseUrl);
+      if (u.origin !== location.origin || !u.pathname.startsWith(scopePath)) return;
+      u.hash = '';
+      u.search = '';
+      if (u.pathname.endsWith('/')) return;
+      out.add(u.href);
+    } catch (err) {}
+  };
+  const patterns = [
+    /\bsrc\s*=\s*["']([^"']+)["']/gi,
+    /<link\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi,
+    /url\(\s*["']?([^"')]+?)["']?\s*\)/gi,
+    /@import\s+["']([^"']+)["']/gi,
+    /\bfrom\s+["']([^"']+)["']/gi,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/gi
+  ];
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(text))) add(m[1]);
+  }
+  return [...out];
+}
