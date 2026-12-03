@@ -1,281 +1,169 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Google Classroom</title>
-    <link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background-color: #0f111a;
-            color: #e2e8f0;
-            margin: 0;
-            padding: 30px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            height: 100vh;
-        }
-        .landing-card {
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            padding: 40px;
-            max-width: 500px;
-            width: 100%;
-            text-align: center;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.4);
-        }
-        h1 {
-            margin: 0 0 10px 0;
-            font-size: 2rem;
-            color: #fff;
-        }
-        p {
-            color: #94a3b8;
-            margin-bottom: 30px;
-            font-size: 1rem;
-            line-height: 1.5;
-        }
-        .launch-btn {
-            background-color: #6366f1;
-            color: white;
-            border: none;
-            padding: 14px 28px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-weight: bold;
-            font-size: 1.1rem;
-            transition: background 0.2s, transform 0.1s;
-            box-shadow: 0 4px 12px rgba(99, 102, 241, 0.4);
-        }
-        .launch-btn:hover {
-            background-color: #4f46e5;
-            transform: translateY(-2px);
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Google Classroom</title>
+<link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">
+<style>
+  body { font-family: system-ui, sans-serif; background:#0f111a; color:#e2e8f0;
+         margin:0; height:100vh; display:flex; align-items:center; justify-content:center; }
+  button { background:#4f46e5; color:#fff; border:0; padding:14px 26px; border-radius:8px;
+           font-size:1rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#4338ca; }
+  #msg { display:none; text-align:center; }
+  #msg p { color:#a0aec0; margin-bottom:16px; }
+</style>
 </head>
 <body>
+<div id="msg">
+  <p>Your browser blocked the popup. Click to open.</p>
+  <button id="launchBtn">Open Game Hub</button>
+</div>
 
-    <div class="landing-card">
-        <h1>Google Classroom</h1>
-        <p>Click below to launch your secure session in an about:blank cloaked window.</p>
-        <button class="launch-btn" onclick="launchAboutBlank()">Launch Portal 🚀</button>
+<script>
+const games = [
+  "1-on-1-soccer", "1-on-1-tennis", "1.5", "1.8", "12-mini-battles",
+  "2048-cupcakes", "2048", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev",
+  /* ...keep the rest of your list exactly as it is... */
+  "wrestle-bros", "zombie-rush"
+];
+
+// Absolute URL of your offline folder on THIS site (works on GitHub Pages project sites too)
+const BASE = new URL('offline/', location.href).href;
+
+// ---- This function runs INSIDE the about:blank tab ----
+function bootCatalog(games, base) {
+  const $ = id => document.getElementById(id);
+  const grid = $('gameGrid'), overlay = $('gameOverlay'), frame = $('gameFrame');
+
+  const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+  games.forEach(game => {
+    const card = document.createElement('div');
+    card.className = 'game-card';
+    card.dataset.name = pretty(game).toLowerCase();
+
+    const title = document.createElement('span');
+    title.className = 'game-title';
+    title.textContent = pretty(game);
+
+    const btn = document.createElement('button');
+    btn.className = 'play-btn';
+    btn.textContent = 'Play';
+    btn.onclick = () => openFrame(base + encodeURIComponent(game) + '.html');
+
+    card.append(title, btn);
+    grid.appendChild(card);
+  });
+
+  $('searchInput').addEventListener('input', e => {
+    const q = e.target.value.toLowerCase();
+    grid.querySelectorAll('.game-card').forEach(c => {
+      c.style.display = c.dataset.name.includes(q) ? 'flex' : 'none';
+    });
+  });
+
+  function openFrame(url) {
+    frame.src = url;
+    overlay.style.display = 'block';
+    document.body.style.overflow = 'hidden';
+  }
+
+  $('backBtn').onclick = () => {
+    frame.src = 'about:blank';
+    overlay.style.display = 'none';
+    document.body.style.overflow = '';
+  };
+
+  $('fileInput').addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      openFrame(URL.createObjectURL(new Blob([reader.result], { type: 'text/html' })));
+      e.target.value = '';
+    };
+    reader.readAsText(file);
+  });
+}
+
+const CATALOG_CSS = `
+  body { font-family: system-ui, sans-serif; background:#0f111a; color:#e2e8f0; margin:0; padding:30px;
+         display:flex; flex-direction:column; align-items:center; }
+  .container { width:100%; max-width:900px; }
+  header { text-align:center; margin-bottom:25px; border-bottom:1px solid #2d3748; padding-bottom:15px; }
+  h1 { margin:0 0 5px; font-size:2rem; color:#fff; }
+  .subtitle { color:#a0aec0; margin:0; }
+  .actions-bar { display:flex; justify-content:center; margin-bottom:25px; }
+  .upload-label { background:#1e293b; border:2px dashed #6366f1; color:#cbd5e1; padding:8px 16px;
+                  border-radius:6px; cursor:pointer; font-weight:bold; }
+  .upload-label:hover { background:#334155; }
+  #fileInput { display:none; }
+  #searchInput { width:100%; padding:12px 18px; font-size:1rem; background:#1e293b; border:1px solid #334155;
+                 border-radius:8px; color:#fff; outline:none; box-sizing:border-box; margin-bottom:25px; }
+  #searchInput:focus { border-color:#6366f1; }
+  .game-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px; }
+  .game-card { background:#1e293b; padding:12px 16px; border-radius:8px; display:flex;
+               justify-content:space-between; align-items:center; border:1px solid #283548; }
+  .game-title { font-size:.95rem; font-weight:500; overflow:hidden; text-overflow:ellipsis;
+                white-space:nowrap; margin-right:10px; }
+  .play-btn { background:#4f46e5; color:#fff; border:0; padding:6px 14px; border-radius:4px;
+              cursor:pointer; font-weight:bold; }
+  .play-btn:hover { background:#4338ca; }
+  #gameOverlay { display:none; position:fixed; inset:0; background:#000; z-index:99990; }
+  #gameFrame { width:100%; height:100%; border:none; display:block; }
+  #backBtn { position:fixed; top:12px; left:12px; z-index:2147483647; width:14px; height:14px;
+             background:#3b82f6; border-radius:4px; cursor:pointer; display:flex; align-items:center;
+             overflow:hidden; transition:all .3s; border:1px solid rgba(255,255,255,.2); user-select:none; }
+  #backBtn:hover { width:145px; height:38px; background:#2563eb; border-radius:8px; padding-left:12px; }
+  #backBtn span { color:#fff; font-weight:600; white-space:nowrap; }
+  #backBtn .t { opacity:0; margin-left:8px; font-size:.85rem; transition:opacity .2s .05s; }
+  #backBtn:hover .t { opacity:1; }
+`;
+
+const CATALOG_BODY = `
+  <div class="container">
+    <header><h1>Game Directory</h1><p class="subtitle">Complete list of available titles</p></header>
+    <div class="actions-bar">
+      <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
+      <input type="file" id="fileInput" accept=".html">
     </div>
+    <input type="text" id="searchInput" placeholder="Search games..." autocomplete="off">
+    <div class="game-grid" id="gameGrid"></div>
+  </div>
+  <div id="gameOverlay">
+    <div id="backBtn"><span>&#8592;</span><span class="t">Back to Catalog</span></div>
+    <iframe id="gameFrame" allow="fullscreen; autoplay; gamepad"></iframe>
+  </div>
+`;
 
-    <script>
-        const games = [
-            "1-on-1-soccer", "1-on-1-tennis", "1.5", "1.8", "12-mini-battles",
-            "2048-cupcakes", "2048", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev", "agar-io-lite",
-            "age-of-war-2", "age-of-war", "ages-of-conflict", "among-us", "angry-birds-showdown", "angry-birds-space", "angry-birds",
-            "awesome-tanks-2", "awesome-tanks", "backrooms", "bacon-may-die", "bad-ice-cream-2", "bad-ice-cream-3", "bad-ice-cream",
-            "bad-piggies", "baseball-bros", "basket-bros", "basket-random", "basketball-legends",
-            "basketball-stars", "bit-planes", "blocky-snakes", "bloons-TD-2", "bloons-TD-3", "bloons-TD-4", "bloons-TD-5",
-            "bloons-TD", "bloxorz", "blumgi-racers", "blumgi-rocket", "bob-the-robber-2", "bob-the-robber-5", "bob-the-robber",
-            "breaking-the-bank", "bubble-shooter", "candy-crush", "capybara-clicker", "car-drawing",
-            "car-king-arena", "chess", "choppy-orc", "circloO-2", "circloO", "clash-of-vikings", "cleanup-io", "cluster-rush",
-            "cookie-clicker", "crazy-cars", "crazy-motorcycle", "crossy-road", "cut-the-rope",
-            "dadish-2", "dadish-3", "dadish", "death-chase", "death-run-3D", "demolition-derby-crash-racing", "doodle-jump", "draw-climber",
-            "dreadhead-parkour", "drift-boss", "drive-mad", "duck-life-2", "duck-life-3", "duck-life-4", "duck-life-5", "duck-life",
-            "ducklings-io", "eagle-ride", "earn-to-die-2", "earn-to-die", "eggy-car", "elastic-face", "escape-road-2", "escape-road",
-            "escaping-the-prison", "evil-glitch", "fancy-pants-adventure-2", "fancy-pants-adventure", "fireboy-and-watergirl-2",
-            "fireboy-and-watergirl-3", "fireboy-and-watergirl-4", "fireboy-and-watergirl", "flappy-bird", "flood-runner-2",
-            "flood-runner-3", "flood-runner-4", "fnaf-2", "fnaf-3", "fnaf-4", "fnaf", "football-bros", "football-legends",
-            "free-rider-3", "fruit-ninja", "funny-battle-2", "funny-battle", "funny-mad-racing", "funny-shooter-2",
-            "geometry-dash-lite", "geometry-dash", "geometry-vibes", "get-on-top", "getaway-shootout", "gladi-hoppers",
-            "google-baseball", "google-dino", "granny-2", "granny", "guess-their-answer", "hanger-2", "happy-wheels",
-            "helix-jump", "highway-traffic", "hill-climb-racing-lite", "hole-io", "house-of-hazards", "hover-racer-drive",
-            "idle-breakout", "iron-snout", "jetpack-joyride", "johnny-trigger", "jumping-shell", "karate-bros", "kart-bros",
-            "learn-to-fly-2", "learn-to-fly-3", "learn-to-fly-idle", "learn-to-fly", "level-devil", "madalin-stunt-cars-2",
-            "melon-playground", "merge-round-racers", "minesweeper", "monkey", "monster", "moto", "moto-x3m-pool-party",
-            "moto-x3m-spooky-land", "moto-x3m-winter", "moto-x3m", "noob-miner", "opposite-day", "ovo-2", "ovo-3-dimensions",
-            "OVO", "pac-man", "papas-bakeria", "papas-burgeria", "papas-cheeseria", "papas-cupcakeria", "papas-donuteria",
-            "papas-freezeria", "papas-hot-doggeria", "papas-pancakeria", "papas-pastaria", "papas-pizzeria", "papas-scooperia",
-            "papas-sushiria", "papas-taco-mia", "papas-wingeria", "paperio-2", "parking-fury-2", "parking-fury-3", "parking-fury",
-            "parking-school", "ping-pong-chaos", "picos", "pixel-speedrun", "plants-vs-zombies", "plonky", "polytrack",
-            "poor-bunny", "pou", "ragdoll-archers", "ragdoll-hit", "ragdoll-soccer", "red-ball-4-vol-1", "red-ball-4-vol-2",
-            "red-ball-4-vol-3", "retro-bowl-college", "retro-bowl", "retro-highway", "retro-ping-pong", "riddle-school-2",
-            "riddle-school-3", "riddle-school-4", "riddle-school-5", "riddle-school", "riddle-transfer-2", "riddle-transfer",
-            "rocket-soccer-derby", "rooftop-snipers-2", "rooftop-snipers", "run-2", "run-3", "run", "sand-game", "short-life",
-            "slope-2-player", "slope-3", "slope", "slow-roads", "sm-63", "sm-64", "snow-rider", "snow-road", "snowball-io",
-            "soccer-bros", "soccer-random", "space-is-key-2", "space-waves", "spacebar-clicker", "speed-stars", "stack",
-            "stacktris", "state-io", "stick-archers-battle", "sprunki", "stick-fighter", "stick-merge", "stickman-hook",
-            "subway-surfers-beijing", "subway-surfers-havana", "subway-surfers-san-francisco", "super-bike-the-champion",
-            "super-liquid-soccer", "super-star-car", "superhot", "table-tennis-world-tour", "tag", "tap-road", "temple-of-booo",
-            "temple-run-2", "territorial-io", "the-impossible-quiz-2", "the-impossible-quiz", "there-is-no-game",
-            "this-is-the-only-level-too", "this-is-the-only-level", "they-are-coming", "time-shooter-2", "time-shooter-3",
-            "tiny-fishing", "tomb-of-the-mask", "trap-the-cat", "trivia-crack", "tube-jumpers", "tunnel-rush", "unicycle-hero",
-            "vex-4", "vex-5", "vex-6", "vex-7", "vex-8", "vex-x3m-2", "vex-x3m", "volley-random", "war-the-knights",
-            "we-become-what-we-behold", "wheelie-bike", "wheely-2", "wheely-3", "wheely-4", "wheely-5", "wheely-6", "wheely-7",
-            "wheely-8", "wheely", "wordle-unlimited", "worlds-hardest-game-2", "worlds-hardest-game-3", "worlds-hardest-game",
-            "wrestle-bros", "zombie-rush"
-        ];
+function launchCloak() {
+  const win = window.open('about:blank', '_blank');
+  if (!win) return false;
 
-        function launchAboutBlank() {
-            const win = window.open('about:blank', '_blank');
-            if (!win) {
-                alert("Please click the button again or check pop-up settings.");
-                return;
-            }
+  const doc = win.document;
+  doc.open();
+  doc.write(
+    '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
+    '<title>Google Classroom</title>' +
+    '<link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">' +
+    '<style>' + CATALOG_CSS + '</style></head><body>' + CATALOG_BODY +
+    '<script>(' + bootCatalog.toString() + ')(' +
+      JSON.stringify(games) + ',' + JSON.stringify(BASE) + ');<\/script>' +
+    '</body></html>'
+  );
+  doc.close();
 
-            const blankDoc = win.document;
-            blankDoc.open();
-            blankDoc.write(`
-                <!DOCTYPE html>
-                <html lang="en">
-                <head>
-                    <meta charset="UTF-8">
-                    <title>Google Classroom</title>
-                    <link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">
-                    <style>
-                        body {
-                            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                            background-color: #0f111a;
-                            color: #e2e8f0;
-                            margin: 0;
-                            padding: 30px;
-                            display: flex;
-                            flex-direction: column;
-                            align-items: center;
-                        }
-                        .container { width: 100%; max-width: 900px; }
-                        header { text-align: center; margin-bottom: 25px; border-bottom: 1px solid #2d3748; padding-bottom: 15px; }
-                        h1 { margin: 0 0 5px 0; font-size: 2rem; color: #fff; }
-                        p.subtitle { color: #a0aec0; margin: 0; font-size: 1rem; }
-                        .actions-bar { display: flex; gap: 15px; margin-bottom: 25px; flex-wrap: wrap; justify-content: center; }
-                        .upload-label {
-                            background-color: #1e293b; border: 2px dashed #6366f1; color: #cbd5e1;
-                            padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: bold;
-                            display: inline-flex; align-items: center; gap: 8px; transition: background 0.2s;
-                        }
-                        .upload-label:hover { background-color: #334155; }
-                        #fileInput { display: none; }
-                        #searchInput {
-                            width: 100%; padding: 12px 18px; font-size: 1rem; background-color: #1e293b;
-                            border: 1px solid #334155; border-radius: 8px; color: white; outline: none;
-                            box-sizing: border-box; margin-bottom: 25px;
-                        }
-                        #searchInput:focus { border-color: #6366f1; }
-                        .game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-                        .game-card {
-                            background: #1e293b; padding: 12px 16px; border-radius: 8px; display: flex;
-                            justify-content: space-between; align-items: center; border: 1px solid #283548;
-                        }
-                        .game-title { font-size: 0.95rem; font-weight: 500; text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 10px; }
-                        .play-btn { background-color: #4f46e5; color: white; border: none; padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 0.85rem; font-weight: bold; flex-shrink: 0; }
-                        .play-btn:hover { background-color: #4338ca; }
-                        
-                        #gameOverlay { display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; background: #000; z-index: 99990; }
-                        #gameFrame { width: 100%; height: 100%; border: none; display: block; }
+  window.location.replace('https://classroom.google.com');
+  return true;
+}
 
-                        .expanding-back-btn {
-                            position: fixed; top: 12px; left: 12px; z-index: 2147483647;
-                            width: 14px; height: 14px; background-color: #3b82f6; border-radius: 4px;
-                            cursor: pointer; display: flex; align-items: center; overflow: hidden;
-                            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-                            box-shadow: 0 2px 5px rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2); user-select: none;
-                        }
-                        .expanding-back-btn:hover { width: 145px; height: 38px; background-color: #2563eb; border-radius: 8px; padding-left: 12px; }
-                        .back-icon { color: white; font-size: 14px; font-weight: bold; min-width: 14px; text-align: center; line-height: 14px; }
-                        .back-text { color: white; font-family: sans-serif; font-size: 0.85rem; font-weight: 600; white-space: nowrap; opacity: 0; margin-left: 8px; transition: opacity 0.2s ease-in-out 0.05s; }
-                        .expanding-back-btn:hover .back-text { opacity: 1; }
-                    </style>
-                </head>
-                <body>
-                    <div class="container" id="catalogView">
-                        <header>
-                            <h1>Game Directory</h1>
-                            <p class="subtitle">Complete list of available titles</p>
-                        </header>
-                        <div class="actions-bar">
-                            <label for="fileInput" class="upload-label">📁 Upload Custom .html Game</label>
-                            <input type="file" id="fileInput" accept=".html" onchange="handleFileUpload(event)">
-                        </div>
-                        <input type="text" id="searchInput" placeholder="Search games..." onkeyup="filterGames()">
-                        <div class="game-grid" id="gameGrid"></div>
-                    </div>
-
-                    <div id="gameOverlay">
-                        <div class="expanding-back-btn" onclick="closeGameOverlay()">
-                            <span class="back-icon">&#8592;</span>
-                            <span class="back-text">Back to Catalog</span>
-                        </div>
-                        <iframe id="gameFrame" allow="fullscreen; autoplay; gamepad"></iframe>
-                    </div>
-
-                    <script>
-                        const subGames = ${JSON.stringify(games)};
-                        const baseOfflineUrl = "${window.location.href}".substring(0, "${window.location.href}".lastIndexOf('/') + 1) + "offline/";
-
-                        function renderGrid() {
-                            const grid = document.getElementById('gameGrid');
-                            grid.innerHTML = subGames.map(game => {
-                                const displayName = game.replace(/-/g, ' ').replace(/\\b\\w/g, l => l.toUpperCase());
-                                return \`
-                                    <div class="game-card">
-                                        <span class="game-title">\${displayName}</span>
-                                        <button class="play-btn" onclick="launchGame('offline/\${game}.html')">Play</button>
-                                    </div>
-                                \`;
-                            }).join('');
-                        }
-
-                        function filterGames() {
-                            const input = document.getElementById('searchInput').value.toLowerCase();
-                            const cards = document.getElementsByClassName('game-card');
-                            for (let i = 0; i < cards.length; i++) {
-                                const title = cards[i].getElementsByClassName('game-title')[0].innerText.toLowerCase();
-                                cards[i].style.display = title.includes(input) ? "flex" : "none";
-                            }
-                        }
-
-                        function launchGame(gamePath) {
-                            const fullUrl = new URL(gamePath, window.location.origin + window.location.pathname).href;
-                            const overlay = document.getElementById('gameOverlay');
-                            const frame = document.getElementById('gameFrame');
-                            frame.src = fullUrl;
-                            overlay.style.display = 'block';
-                            document.body.style.overflow = 'hidden';
-                        }
-
-                        function closeGameOverlay() {
-                            const overlay = document.getElementById('gameOverlay');
-                            const frame = document.getElementById('gameFrame');
-                            frame.src = 'about:blank';
-                            overlay.style.display = 'none';
-                            document.body.style.overflow = '';
-                        }
-
-                        function handleFileUpload(event) {
-                            const file = event.target.files[0];
-                            if (!file) return;
-
-                            const reader = new FileReader();
-                            reader.onload = function(e) {
-                                const blob = new Blob([e.target.result], { type: 'text/html' });
-                                const blobUrl = URL.createObjectURL(blob);
-                                
-                                const overlay = document.getElementById('gameOverlay');
-                                const frame = document.getElementById('gameFrame');
-                                frame.src = blobUrl;
-                                overlay.style.display = 'block';
-                                document.body.style.overflow = 'hidden';
-
-                                event.target.value = '';
-                            };
-                            reader.readAsText(file);
-                        }
-
-                        renderGrid();
-                    <\/script>
-                </body>
-                </html>
-            `);
-            blankDoc.close();
-            window.location.href = "https://classroom.google.com";
-        }
-    </script>
+// Try automatically; if the popup is blocked, show a button (a click counts as a user gesture)
+if (!launchCloak()) {
+  document.getElementById('msg').style.display = 'block';
+  document.getElementById('launchBtn').onclick = launchCloak;
+}
+</script>
 </body>
 </html>
