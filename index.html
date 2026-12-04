@@ -32,6 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
+const APP_VERSION = '1.7';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -86,7 +87,7 @@ const games = [
 const BASE = new URL('offline/', location.href).href;
 
 // ---------- This function runs INSIDE the about:blank tab ----------
-function bootCatalog(games, base, cacheName) {
+function bootCatalog(games, base, cacheName, appVersion) {
   const $ = id => document.getElementById(id);
   const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
   const grid = $('gameGrid'), overlay = $('gameOverlay'), frame = $('gameFrame');
@@ -96,9 +97,12 @@ function bootCatalog(games, base, cacheName) {
   const state = {};            // game -> 'new' | 'ok' | 'missing'
   const cards = {};
   let filter = 'all', query = '';
+  let current = null, viaCache = false, triedCache = false, offlineMode = false, attempt = 0;
+  let pageBlobs = [];
 
   const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const urlOf = g => base + encodeURIComponent(g) + '.html';
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   function fmtTime(s) {
     s = Math.max(0, Math.round(s));
@@ -116,6 +120,236 @@ function bootCatalog(games, base, cacheName) {
   let cachePromise = null;
   try { cachePromise = caches.open(cacheName); } catch (e) {}
   const getCache = async () => { try { return cachePromise ? await cachePromise : null; } catch (e) { return null; } };
+
+  // ----- Version badge + worker check -----
+  // An about:blank page cannot look the worker up directly, so we load a tiny hidden
+  // test page that the worker answers itself. This also wakes the worker up.
+  const verEl = $('ver');
+  let lastWorker = 'checking\u2026';
+  function setVer(worker) {
+    lastWorker = worker;
+    verEl.textContent = 'v' + appVersion + ' \u00b7 worker ' + worker +
+      (offlineMode ? ' \u00b7 saved-files mode' : '') + (navigator.onLine ? '' : ' \u00b7 offline');
+  }
+  setVer('checking\u2026');
+
+  const probe = document.createElement('iframe');
+  probe.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+  probe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(probe);
+
+  let probing = null;
+  function probeWorker() {
+    if (probing) return probing;
+    probing = new Promise(resolve => {
+      let done = false;
+      const finish = v => {
+        if (done) return;
+        done = true;
+        probe.onload = null;
+        probing = null;
+        resolve(v);
+      };
+      probe.onload = () => {
+        try {
+          const t = (probe.contentDocument.body.innerText || '').trim();
+          const m = /^SW (\S+)/.exec(t);
+          finish(m ? 'v' + m[1] : null);
+        } catch (e) { finish(null); }
+      };
+      setTimeout(() => finish(null), 3000);
+      probe.src = base + '__sw-ping?t=' + Date.now();
+    });
+    return probing;
+  }
+
+  async function wake() {
+    const v = await probeWorker();
+    setVer(v || 'not active');
+    return v;
+  }
+
+  wake();
+  window.addEventListener('offline', () => { setVer(lastWorker); wake(); });
+  window.addEventListener('online', () => { setVer(lastWorker); wake(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  setInterval(wake, 15000);
+
+  // ----- Saved-files mode button (for testing / last resort) -----
+  $('modeBtn').onclick = () => {
+    offlineMode = !offlineMode;
+    $('modeBtn').textContent = 'Saved-files mode: ' + (offlineMode ? 'On' : 'Off');
+    setVer(lastWorker);
+  };
+
+  // ----- Last-resort loader: rebuilds the game page from saved files -----
+
+  // Injected into the rebuilt page so the game's own fetch / XMLHttpRequest read from saved files
+  function gameShim(cn) {
+    if (!window.caches) return;
+    var cp = caches.open(cn);
+    function key(u) {
+      try { var x = new URL(u, document.baseURI); x.hash = ''; x.search = ''; return x.href; } catch (e) { return null; }
+    }
+    function lookup(u) {
+      var k = key(u);
+      if (!k) return Promise.resolve(null);
+      return cp.then(function (c) { return c.match(k); }).catch(function () { return null; });
+    }
+    var realFetch = window.fetch;
+    window.fetch = function (i, o) {
+      var u = typeof i === 'string' ? i : ((i && i.url) || String(i));
+      return lookup(u).then(function (r) { return r || realFetch.call(window, i, o); });
+    };
+    var OX = window.XMLHttpRequest;
+    var oo = OX.prototype.open, os = OX.prototype.send;
+    OX.prototype.open = function (m, u, a) {
+      this.__m = m; this.__u = u; this.__a = a;
+      return oo.apply(this, arguments);
+    };
+    OX.prototype.send = function () {
+      var x = this, args = arguments;
+      if (String(x.__m).toUpperCase() !== 'GET' || x.__a === false) return os.apply(x, args);
+      lookup(x.__u).then(function (r) {
+        if (!r) return os.apply(x, args);
+        var t = x.responseType;
+        var p = t === 'arraybuffer' ? r.arrayBuffer() : t === 'blob' ? r.blob() : r.text();
+        return p.then(function (d) {
+          var resp = d;
+          if (t === 'json') { try { resp = JSON.parse(d); } catch (e) { resp = null; } }
+          var def = function (k, v) { Object.defineProperty(x, k, { configurable: true, value: v }); };
+          def('readyState', 4); def('status', 200); def('statusText', 'OK');
+          def('response', resp); def('responseURL', key(x.__u));
+          if (t === '' || t === 'text') def('responseText', d);
+          x.getResponseHeader = function (h) {
+            return String(h).toLowerCase() === 'content-type' ? r.headers.get('content-type') : null;
+          };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) {
+            var ev = new Event(n);
+            x.dispatchEvent(ev);
+            var h = x['on' + n];
+            if (typeof h === 'function') h.call(x, ev);
+          });
+        });
+      }).catch(function () { os.apply(x, args); });
+    };
+  }
+
+  function revokeBlobs() {
+    pageBlobs.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+    pageBlobs = [];
+  }
+
+  async function buildPage(game) {
+    const cache = await getCache();
+    if (!cache) return null;
+
+    const norm = u => {
+      try { const x = new URL(u); x.hash = ''; x.search = ''; return decodeURIComponent(x.pathname); } catch (e) { return null; }
+    };
+    const map = new Map();
+    for (const r of await cache.keys()) { const p = norm(r.url); if (p) map.set(p, r); }
+    const find = async abs => {
+      const p = norm(abs);
+      const r = p && map.get(p);
+      return r ? await cache.match(r) : null;
+    };
+
+    const gameUrl = urlOf(game);
+    const main = await find(gameUrl);
+    if (!main) return null;
+    const html = await main.text();
+
+    const mk = (data, type) => {
+      const u = URL.createObjectURL(new Blob([data], { type: type }));
+      pageBlobs.push(u);
+      return u;
+    };
+    const resolve = (raw, from) => {
+      if (!raw) return null;
+      raw = raw.trim();
+      if (!raw || /^(data:|blob:|javascript:|#|about:)/i.test(raw)) return null;
+      try { return new URL(raw, from).href; } catch (e) { return null; }
+    };
+
+    const memo = new Map();
+    async function fileBlob(raw, from) {
+      const abs = resolve(raw, from);
+      if (!abs) return null;
+      if (memo.has(abs)) return memo.get(abs);
+      const r = await find(abs);
+      if (!r) return null;
+      const b = await r.blob();
+      const u = mk(b, b.type || r.headers.get('content-type') || 'application/octet-stream');
+      memo.set(abs, u);
+      return u;
+    }
+
+    async function css(text, cssUrl) {
+      const re = /url\(\s*(["']?)([^"')]+?)\1\s*\)/gi;
+      const found = [];
+      let m;
+      while ((m = re.exec(text))) found.push({ i: m.index, len: m[0].length, raw: m[2] });
+      let out = '', pos = 0;
+      for (const f of found) {
+        out += text.slice(pos, f.i);
+        const u = await fileBlob(f.raw, cssUrl);
+        out += u ? 'url("' + u + '")' : text.substr(f.i, f.len);
+        pos = f.i + f.len;
+      }
+      return out + text.slice(pos);
+    }
+
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    for (const s of doc.querySelectorAll('script[src]')) {
+      const abs = resolve(s.getAttribute('src'), gameUrl);
+      if (!abs) continue;
+      const r = await find(abs);
+      if (r) s.setAttribute('src', mk(await r.blob(), 'text/javascript'));
+    }
+
+    for (const l of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
+      const abs = resolve(l.getAttribute('href'), gameUrl);
+      if (!abs) continue;
+      const r = await find(abs);
+      if (r) l.setAttribute('href', mk(await css(await r.text(), abs), 'text/css'));
+    }
+
+    for (const st of doc.querySelectorAll('style')) {
+      st.textContent = await css(st.textContent, gameUrl);
+    }
+
+    for (const e of doc.querySelectorAll('img[src],audio[src],video[src],source[src],embed[src],video[poster],link[rel~="icon"][href]')) {
+      for (const attr of ['src', 'poster', 'href']) {
+        if (!e.hasAttribute(attr)) continue;
+        const u = await fileBlob(e.getAttribute(attr), gameUrl);
+        if (u) e.setAttribute(attr, u);
+      }
+    }
+
+    const head = doc.head || doc.documentElement;
+    for (const b of doc.querySelectorAll('base')) b.remove();
+    const baseTag = doc.createElement('base');
+    baseTag.setAttribute('href', gameUrl);
+    head.insertBefore(baseTag, head.firstChild);
+    const shim = doc.createElement('script');
+    shim.textContent = '(' + gameShim.toString() + ')(' + JSON.stringify(cacheName) + ');';
+    head.insertBefore(shim, baseTag.nextSibling);
+
+    return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+  }
+
+  async function loadFromCache(game) {
+    try {
+      revokeBlobs();
+      const page = await buildPage(game);
+      if (!page || current !== game) return false;
+      viaCache = true;
+      frame.srcdoc = page;
+      return true;
+    } catch (e) { return false; }
+  }
 
   // ----- Cards -----
   games.forEach(game => {
@@ -198,39 +432,111 @@ function bootCatalog(games, base, cacheName) {
   }
   function openOverlay() { overlay.style.display = 'block'; document.body.style.overflow = 'hidden'; }
 
+  const FAIL_TEXT = 'Could not load this game offline. Make sure it finished saving while online, then try again. Use the arrow at the top-left to go back.';
+
   async function play(game) {
+    current = game;
+    viaCache = false;
+    triedCache = false;
+    attempt = 0;
+    frame.removeAttribute('srcdoc');
     const url = urlOf(game);
     showLoader('Loading ' + pretty(game) + '\u2026', false);
     openOverlay();
 
     const cache = await getCache();
-    if (cache && !(await cache.match(url, { ignoreSearch: true }))) {
+    let saved = false;
+    if (cache) {
+      try { saved = !!(await cache.match(url, { ignoreSearch: true })); } catch (e) {}
+    }
+    if (saved) mark(game, 'ok');
+
+    // Saved-files mode: skip the worker and rebuild from storage
+    if (offlineMode) {
+      if (!saved) {
+        showLoader('This game is not saved yet. Use the arrow at the top-left to go back.', true);
+        return;
+      }
+      triedCache = true;
+      if (!(await loadFromCache(game)) && current === game) showLoader(FAIL_TEXT, true);
+      return;
+    }
+
+    // Not saved yet: it needs the network
+    if (!saved) {
       try {
         const r = await fetch(url);
-        if (!r.ok) {
+        if (r.status === 404) {
+          current = null;
           mark(game, 'missing');
-          showLoader('This game file is missing (error ' + r.status + '). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
+          showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
           return;
         }
-        await cache.put(url, r.clone());
-        mark(game, 'ok');
+        if (r.ok && cache) {
+          await cache.put(url, r.clone());
+          mark(game, 'ok');
+        }
       } catch (err) {
         showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
         return;
       }
     }
+
+    if (current !== game) return;
+    await wake();                          // wake the worker before loading the game
+    if (current !== game) return;
     frame.src = url;
   }
 
+  // When the game frame finishes loading: detect error pages, retry, then fall back to saved files
   frame.addEventListener('load', () => {
-    if (frame.src && frame.src !== 'about:blank') loader.style.display = 'none';
+    if (!current) return;
+    if (viaCache) { loader.style.display = 'none'; return; }
+
+    const src = frame.getAttribute('src');
+    if (!src || src === 'about:blank') return;
+
+    let bad = false;
+    try {
+      const body = frame.contentDocument && frame.contentDocument.body;
+      const txt = body ? (body.innerText || '').trim() : '';
+      if (/^(Not saved yet and no connection|Offline and not saved yet)/.test(txt)) bad = true;
+    } catch (e) {
+      bad = true;                          // browser error page (not readable)
+    }
+    if (!bad) { loader.style.display = 'none'; return; }
+
+    const game = current;
+    if (triedCache) { showLoader(FAIL_TEXT, true); return; }
+
+    if (attempt < 3) {
+      attempt++;
+      showLoader('Loading ' + pretty(game) + '\u2026 (retry ' + attempt + ')', false);
+      sleep(300 + attempt * 200).then(async () => {
+        if (current !== game) return;
+        await wake();
+        if (current !== game) return;
+        frame.src = urlOf(game) + '?r=' + attempt;
+      });
+      return;
+    }
+
+    triedCache = true;
+    showLoader('Loading ' + pretty(game) + ' from saved files\u2026', false);
+    loadFromCache(game).then(ok => {
+      if (!ok && current === game) showLoader(FAIL_TEXT, true);
+    });
   });
 
   $('backBtn').onclick = () => {
+    current = null;
+    viaCache = false;
+    frame.removeAttribute('srcdoc');
     frame.src = 'about:blank';
     overlay.style.display = 'none';
     loader.style.display = 'none';
     document.body.style.overflow = '';
+    setTimeout(revokeBlobs, 500);
   };
 
   $('fileInput').addEventListener('change', e => {
@@ -238,8 +544,11 @@ function bootCatalog(games, base, cacheName) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      current = null;
+      viaCache = false;
       openOverlay();
       loader.style.display = 'none';
+      frame.removeAttribute('srcdoc');
       frame.src = URL.createObjectURL(new Blob([reader.result], { type: 'text/html' }));
       e.target.value = '';
     };
@@ -362,14 +671,15 @@ const CATALOG_CSS = `
                  border:1px solid var(--border); border-radius:10px; color:var(--text); outline:none; }
   #searchInput:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(91,140,255,.15); }
   .upload { display:inline-flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border);
-            color:var(--text); padding:10px 14px; border-radius:10px; cursor:pointer; font-size:.88rem; font-weight:600; }
+            color:var(--text); padding:10px 14px; border-radius:10px; cursor:pointer; font-size:.88rem; font-weight:600;
+            font-family:inherit; }
   .upload:hover { border-color:var(--accent); }
   .upload svg { width:16px; height:16px; fill:currentColor; }
   #fileInput { display:none; }
 
   .chips { display:flex; gap:8px; margin-bottom:18px; flex-wrap:wrap; }
   .chip { background:transparent; border:1px solid var(--border); color:var(--muted); padding:6px 14px;
-          border-radius:999px; font-size:.82rem; font-weight:600; cursor:pointer; }
+          border-radius:999px; font-size:.82rem; font-weight:600; cursor:pointer; font-family:inherit; }
   .chip:hover { color:var(--text); }
   .chip.active { background:var(--surface2); color:var(--text); border-color:var(--accent); }
 
@@ -386,9 +696,12 @@ const CATALOG_CSS = `
   .game-card.ok .sub { color:var(--ok); }
   .game-card.missing .sub { color:var(--bad); }
   .play { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; border:0; padding:8px 18px;
-          border-radius:8px; cursor:pointer; font-weight:600; font-size:.85rem; flex-shrink:0; }
+          border-radius:8px; cursor:pointer; font-weight:600; font-size:.85rem; flex-shrink:0; font-family:inherit; }
   .play:hover { filter:brightness(1.12); }
   #empty { display:none; text-align:center; color:var(--muted); padding:50px 0; }
+
+  #ver { position:fixed; right:12px; bottom:10px; z-index:5; font-size:.72rem; color:var(--muted);
+         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
 
   #gameOverlay { display:none; position:fixed; inset:0; background:#000; z-index:99990; }
   #gameFrame { width:100%; height:100%; border:none; display:block; }
@@ -435,6 +748,7 @@ const CATALOG_BODY = `
         Upload .html game
       </label>
       <input type="file" id="fileInput" accept=".html">
+      <button class="upload" id="modeBtn" type="button">Saved-files mode: Off</button>
     </div>
 
     <div class="chips">
@@ -446,6 +760,8 @@ const CATALOG_BODY = `
     <div class="game-grid" id="gameGrid"></div>
     <div id="empty">No games match your search.</div>
   </div>
+
+  <div id="ver"></div>
 
   <div id="gameOverlay">
     <div id="loader"><div id="spinner"></div><div id="loaderText"></div></div>
@@ -467,7 +783,8 @@ function launchCloak() {
     '<link rel="shortcut icon" href="https://ssl.gstatic.com/classroom/icn/favicon.ico">' +
     '<style>' + CATALOG_CSS + '</style></head><body>' + CATALOG_BODY +
     '<script>(' + bootCatalog.toString() + ')(' +
-      JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' + JSON.stringify(CACHE_NAME) + ');<\/script>' +
+      JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' +
+      JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ');<\/script>' +
     '</body></html>'
   );
   doc.close();
