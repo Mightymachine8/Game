@@ -1,4 +1,5 @@
-const CACHE = 'games-v2'; // must match CACHE_NAME in index.html
+const VERSION = '1.7';     // must match APP_VERSION in index.html
+const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
 let lastProgress = null;
@@ -27,8 +28,20 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
-  const isGameFile = url.pathname.includes('/offline/') || req.destination !== 'document';
-  e.respondWith(isGameFile ? cacheFirst(req, url) : networkFirst(req));
+  // Tiny test page the game library uses to check (and wake) this worker
+  if (url.pathname.endsWith('/__sw-ping')) {
+    e.respondWith(new Response(
+      '<!doctype html><meta charset="utf-8"><title>ok</title>SW ' + VERSION,
+      { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+    ));
+    return;
+  }
+
+  const inGames = url.pathname.includes('/offline/');
+  // The launcher page goes network first so updates arrive.
+  // Games and everything they load use the saved copy first.
+  const isPage = req.mode === 'navigate' && !inGames;
+  e.respondWith(isPage ? networkFirst(req) : cacheFirst(req, url));
 });
 
 function cleanKey(url) {
@@ -38,12 +51,27 @@ function cleanKey(url) {
   return u.href;
 }
 
+// Find a saved file even if the address is written slightly differently
+async function findCached(cache, key) {
+  let hit = await cache.match(key, { ignoreSearch: true });
+  if (hit) return hit;
+  let want = '';
+  try { want = decodeURIComponent(new URL(key).pathname); } catch (err) { return null; }
+  const keys = await cache.keys();
+  for (const r of keys) {
+    try {
+      if (decodeURIComponent(new URL(r.url).pathname) === want) return await cache.match(r);
+    } catch (err) {}
+  }
+  return null;
+}
+
 // Saved copy first; network only if it was never saved
 async function cacheFirst(req, url) {
   const cache = await caches.open(CACHE);
   const key = cleanKey(url);
   const range = req.headers.get('range');
-  let hit = await cache.match(key, { ignoreSearch: true });
+  let hit = await findCached(cache, key);
 
   if (!hit) {
     try {
@@ -79,7 +107,7 @@ async function sliceResponse(hit, range) {
   });
 }
 
-// Main page: network first (so updates arrive), saved copy if offline or slow
+// Launcher page: network first (so updates arrive), saved copy if offline or slow
 async function networkFirst(req) {
   const cache = await caches.open(CACHE);
   try {
@@ -97,15 +125,21 @@ async function networkFirst(req) {
   }
 }
 
-// ---------- Automatic background download ----------
+// ---------- Messages from the page ----------
 self.addEventListener('message', e => {
   const d = e.data || {};
+
+  if (d.type === 'ping') {
+    if (e.ports && e.ports[0]) e.ports[0].postMessage({ version: VERSION });
+    return;
+  }
+
   if (d.type === 'sync' && Array.isArray(d.games) && d.base) {
     e.waitUntil(syncAll(d.games, d.base));
   }
 });
 
-// Run fn over every item with a fixed number of parallel workers
+// ---------- Automatic background download ----------
 async function runPool(list, size, fn) {
   const queue = [...list];
   const worker = async () => {
