@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '1.9';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '2.0';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -99,11 +99,13 @@ function bootCatalog(games, base, cacheName, appVersion) {
   let filter = 'all', query = '';
   let current = null, viaCache = false, triedCache = false, offlineMode = false, attempt = 0;
   let ready = false, autoSwitched = false, syncAsked = false, stallTimer = null;
+  let storageState = 'checking\u2026';
   let pageBlobs = [];
 
   const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const urlOf = g => base + encodeURIComponent(g) + '.html';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => null)]);
 
   function fmtTime(s) {
     s = Math.max(0, Math.round(s));
@@ -118,22 +120,18 @@ function bootCatalog(games, base, cacheName, appVersion) {
     return Math.max(1, Math.round(b / 1024)) + ' KB';
   }
 
-  let cachePromise = null;
-  try { cachePromise = caches.open(cacheName); } catch (e) {}
-  const getCache = async () => { try { return cachePromise ? await cachePromise : null; } catch (e) { return null; } };
-
   // ----- Version badge + worker check -----
-  // An about:blank page cannot look the worker up directly, so we load a tiny hidden
-  // test page that the worker answers itself. This also wakes the worker up.
   const verEl = $('ver');
   let lastWorker = 'checking\u2026';
   function setVer(worker) {
     lastWorker = worker;
-    verEl.textContent = 'v' + appVersion + ' \u00b7 worker ' + worker +
+    verEl.textContent = 'v' + appVersion + ' \u00b7 worker ' + worker + ' \u00b7 storage ' + storageState +
       (offlineMode ? ' \u00b7 saved-files mode' : '') + (navigator.onLine ? '' : ' \u00b7 offline');
   }
   setVer('checking\u2026');
 
+  // An about:blank page cannot look the worker up directly, so we load a tiny hidden
+  // test page that the worker answers itself. This also wakes the worker up.
   const probe = document.createElement('iframe');
   probe.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
   probe.setAttribute('aria-hidden', 'true');
@@ -183,15 +181,45 @@ function bootCatalog(games, base, cacheName, appVersion) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   setInterval(wake, 15000);
 
-  // ----- Saved-files mode button -----
-  function setMode(on) {
-    offlineMode = on;
-    $('modeBtn').textContent = 'Saved-files mode: ' + (on ? 'On' : 'Off');
-    setVer(lastWorker);
+  // ----- Access to saved files (two routes, both with time limits so nothing hangs) -----
+  let ownCache = null, ownBroken = false, storeCache = null, storeReady = null;
+
+  // A second hidden page of your site whose storage can be used if this blank tab cannot reach it
+  function storeWindow() {
+    if (storeReady) return storeReady;
+    storeReady = new Promise(resolve => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+      f.setAttribute('aria-hidden', 'true');
+      f.onload = () => resolve(f.contentWindow);
+      setTimeout(() => resolve(null), 4000);
+      f.src = base + '__sw-ping?store=1';
+      document.body.appendChild(f);
+    });
+    return storeReady;
   }
-  $('modeBtn').onclick = () => setMode(!offlineMode);
+
+  async function getCaches() {
+    if (!ownCache && !ownBroken && window.caches) {
+      try { ownCache = await withTimeout(caches.open(cacheName), 2500); } catch (e) {}
+      if (!ownCache) ownBroken = true;
+    }
+    if (!storeCache) {
+      try {
+        const w = await storeWindow();
+        if (w && w.caches) storeCache = await withTimeout(w.caches.open(cacheName), 2500);
+      } catch (e) {}
+      if (!storeCache) storeReady = null;   // try again next time
+    }
+    return [ownCache, storeCache].filter(Boolean);
+  }
 
   // ----- Lock the games until the download is finished -----
+  function setMode(on) {
+    offlineMode = on;
+    setVer(lastWorker);
+  }
+
   function lockGames(locked) {
     ready = !locked;
     grid.querySelectorAll('.play').forEach(b => {
@@ -201,7 +229,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
     });
   }
 
-  // Unlock the games, and (when the download really completed) switch to saved-files mode
+  // Unlock the games, and (when the download really completed) switch saved-files mode on for good
   function unlock(switchMode, note) {
     clearTimeout(stallTimer);
     lockGames(false);
@@ -219,7 +247,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
   }
   armStall(12000);
 
-  // ----- Last-resort loader: rebuilds the game page from saved files -----
+  // ----- Saved-files mode: rebuilds the game page from saved files -----
 
   // Injected into the rebuilt page so the game's own fetch / XMLHttpRequest read from saved files
   function gameShim(cn) {
@@ -277,10 +305,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
     pageBlobs = [];
   }
 
-  async function buildPage(game) {
-    const cache = await getCache();
-    if (!cache) return null;
-
+  async function buildPage(game, cache) {
     const norm = u => {
       try { const x = new URL(u); x.hash = ''; x.search = ''; return decodeURIComponent(x.pathname); } catch (e) { return null; }
     };
@@ -379,13 +404,19 @@ function bootCatalog(games, base, cacheName, appVersion) {
 
   async function loadFromCache(game) {
     try {
-      revokeBlobs();
-      const page = await buildPage(game);
-      if (!page || current !== game) return false;
-      viaCache = true;
-      frame.srcdoc = page;
-      return true;
-    } catch (e) { return false; }
+      const list = await getCaches();
+      for (const c of list) {
+        revokeBlobs();
+        const page = await buildPage(game, c);
+        if (page) {
+          if (current !== game) return false;
+          viaCache = true;
+          frame.srcdoc = page;
+          return true;
+        }
+      }
+    } catch (e) {}
+    return false;
   }
 
   // ----- Cards -----
@@ -484,25 +515,35 @@ function bootCatalog(games, base, cacheName, appVersion) {
     showLoader('Loading ' + pretty(game) + '\u2026', false);
     openOverlay();
 
-    const cache = await getCache();
-    let saved = false;
-    if (cache) {
-      try { saved = !!(await cache.match(url, { ignoreSearch: true })); } catch (e) {}
-    }
-    if (saved) mark(game, 'ok');
+    // Never sit on "Loading" forever
+    setTimeout(() => {
+      if (current === game && loader.style.display !== 'none' && spinner.style.display !== 'none') {
+        loaderText.textContent = 'Still loading ' + pretty(game) + '\u2026 If nothing happens, use the arrow at the top-left and try again.';
+      }
+    }, 15000);
 
-    // Saved-files mode: skip the worker and rebuild from storage
+    const saved = state[game] === 'ok';
+
+    // Saved-files mode (turns on by itself once the download is complete)
     if (offlineMode) {
       if (!saved) {
-        showLoader('This game is not saved yet. Use the arrow at the top-left to go back.', true);
+        showLoader(state[game] === 'missing'
+          ? 'This game file was not found in your offline folder. Use the arrow at the top-left to go back.'
+          : 'This game is not saved yet. Use the arrow at the top-left to go back.', true);
         return;
       }
       triedCache = true;
-      if (!(await loadFromCache(game)) && current === game) showLoader(FAIL_TEXT, true);
+      if (await loadFromCache(game)) return;
+      if (current !== game) return;
+      // Could not rebuild it here: load it the normal way (the worker serves the saved copy)
+      triedCache = false;
+      await wake();
+      if (current !== game) return;
+      frame.src = url;
       return;
     }
 
-    // Not saved yet: it needs the network
+    // Normal mode: a game that is not saved yet needs the network
     if (!saved) {
       try {
         const r = await fetch(url);
@@ -511,10 +552,6 @@ function bootCatalog(games, base, cacheName, appVersion) {
           mark(game, 'missing');
           showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
           return;
-        }
-        if (r.ok && cache) {
-          await cache.put(url, r.clone());
-          mark(game, 'ok');
         }
       } catch (err) {
         showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
@@ -623,16 +660,23 @@ function bootCatalog(games, base, cacheName, appVersion) {
   }
   setInterval(renderEta, 1000);
 
+  // Look in storage ourselves too (the worker's list below is the main source)
   (async () => {
-    const cache = await getCache();
-    if (!cache) { setPanel('Offline saving unavailable', 'This browser does not support offline storage.', 0, false); return; }
+    const list = await getCaches();
+    storageState = list.length ? 'ok' : 'blocked';
+    setVer(lastWorker);
+    if (!list.length) return;
     let n = 0;
     for (const g of games) {
-      if (await cache.match(urlOf(g), { ignoreSearch: true })) { mark(g, 'ok'); n++; }
+      for (const c of list) {
+        let hit = null;
+        try { hit = await c.match(urlOf(g), { ignoreSearch: true }); } catch (e) {}
+        if (hit) { mark(g, 'ok'); n++; break; }
+      }
     }
-    if (!eta.active) {
-      setPanel(n === games.length ? 'All games are saved for offline use' : 'Checking for new games\u2026',
-               n + ' of ' + games.length + ' saved on this device', Math.round(n / games.length * 100), false);
+    if (!eta.active && !ready) {
+      setPanel('Checking for new games\u2026', n + ' of ' + games.length + ' saved on this device',
+               Math.round(n / games.length * 100), false);
     }
   })();
 
@@ -645,6 +689,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
       if (d.type === 'game') mark(d.name, d.ok ? 'ok' : 'missing');
 
       if (d.type === 'start') {
+        (d.saved || []).forEach(g => mark(g, 'ok'));
         eta.active = d.total > 0;
         eta.rem = null;
         t0 = d.startedAt || Date.now();
@@ -671,7 +716,12 @@ function bootCatalog(games, base, cacheName, appVersion) {
 
       if (d.type === 'done') {
         eta.active = false;
-        // Download complete: unlock the games and switch to saved-files mode (once)
+        // The worker tells us exactly which games are saved
+        if (d.saved) {
+          const set = new Set(d.saved);
+          games.forEach(g => mark(g, set.has(g) ? 'ok' : 'missing'));
+        }
+        // Download complete: unlock the games and switch saved-files mode on (it stays on)
         if (!autoSwitched) { autoSwitched = true; unlock(true); }
         const msg = d.ok + ' of ' + d.total + ' games ready' + (d.failed ? ' \u00b7 ' + d.failed + ' not found' : '');
         setPanel('Ready for offline use', msg, 100, false);
@@ -800,7 +850,6 @@ const CATALOG_BODY = `
         Upload .html game
       </label>
       <input type="file" id="fileInput" accept=".html">
-      <button class="upload" id="modeBtn" type="button">Saved-files mode: Off</button>
     </div>
 
     <div class="chips">
