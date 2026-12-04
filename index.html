@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '1.8';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '1.9';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -98,6 +98,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
   const cards = {};
   let filter = 'all', query = '';
   let current = null, viaCache = false, triedCache = false, offlineMode = false, attempt = 0;
+  let ready = false, autoSwitched = false, syncAsked = false, stallTimer = null;
   let pageBlobs = [];
 
   const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -154,6 +155,13 @@ function bootCatalog(games, base, cacheName, appVersion) {
         try {
           const t = (probe.contentDocument.body.innerText || '').trim();
           const m = /^SW (\S+)/.exec(t);
+          if (m && !syncAsked) {
+            // Ask the worker to start the download from here too (in case the first tab could not)
+            try {
+              probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'sync', games: games, base: base });
+              syncAsked = true;
+            } catch (e) {}
+          }
           finish(m ? 'v' + m[1] : null);
         } catch (e) { finish(null); }
       };
@@ -175,12 +183,41 @@ function bootCatalog(games, base, cacheName, appVersion) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   setInterval(wake, 15000);
 
-  // ----- Saved-files mode button (for testing / last resort) -----
-  $('modeBtn').onclick = () => {
-    offlineMode = !offlineMode;
-    $('modeBtn').textContent = 'Saved-files mode: ' + (offlineMode ? 'On' : 'Off');
+  // ----- Saved-files mode button -----
+  function setMode(on) {
+    offlineMode = on;
+    $('modeBtn').textContent = 'Saved-files mode: ' + (on ? 'On' : 'Off');
     setVer(lastWorker);
-  };
+  }
+  $('modeBtn').onclick = () => setMode(!offlineMode);
+
+  // ----- Lock the games until the download is finished -----
+  function lockGames(locked) {
+    ready = !locked;
+    grid.querySelectorAll('.play').forEach(b => {
+      b.disabled = locked;
+      b.textContent = locked ? 'Wait' : 'Play';
+      b.title = locked ? 'Games unlock when the download finishes' : '';
+    });
+  }
+
+  // Unlock the games, and (when the download really completed) switch to saved-files mode
+  function unlock(switchMode, note) {
+    clearTimeout(stallTimer);
+    lockGames(false);
+    if (switchMode) setMode(true);
+    if (note) $('pSub').textContent = note;
+  }
+
+  // If the worker never reports, don't keep the games locked forever
+  function armStall(ms) {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      if (ready) return;
+      unlock(false, 'The background download did not finish, so games are unlocked but may need wifi.');
+    }, ms);
+  }
+  armStall(12000);
 
   // ----- Last-resort loader: rebuilds the game page from saved files -----
 
@@ -371,7 +408,9 @@ function bootCatalog(games, base, cacheName, appVersion) {
     info.append(title, sub);
 
     const btn = el('button', 'play');
-    btn.textContent = 'Play';
+    btn.textContent = ready ? 'Play' : 'Wait';
+    btn.disabled = !ready;
+    btn.title = ready ? '' : 'Games unlock when the download finishes';
     btn.onclick = () => play(game);
 
     card.append(av, info, btn);
@@ -435,6 +474,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
   const FAIL_TEXT = 'Could not load this game offline. Make sure it finished saving while online, then try again. Use the arrow at the top-left to go back.';
 
   async function play(game) {
+    if (!ready) return;                    // games stay locked until the download is finished
     current = game;
     viaCache = false;
     triedCache = false;
@@ -539,6 +579,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
     setTimeout(revokeBlobs, 500);
   };
 
+  // Upload your own .html game (not locked)
   $('fileInput').addEventListener('change', async e => {
     const input = e.target;
     const file = input.files && input.files[0];
@@ -561,13 +602,14 @@ function bootCatalog(games, base, cacheName, appVersion) {
     }
     input.value = '';
   });
+
   // ----- Download panel -----
   const eta = { active: false, rem: null, at: 0 };
   let t0 = 0;
 
   function setPanel(title, sub, pct, busy) {
     $('pTitle').textContent = title;
-    $('pSub').textContent = sub;
+    $('pSub').textContent = sub + (ready ? '' : ' \u00b7 Games unlock when the download finishes');
     $('pFill').style.width = pct + '%';
     panel.classList.toggle('busy', !!busy);
   }
@@ -598,6 +640,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
     const bc = new BroadcastChannel('games-sync');
     bc.onmessage = ev => {
       const d = ev.data || {};
+      if (!ready) armStall(60000);         // the worker is alive: keep waiting while it reports
 
       if (d.type === 'game') mark(d.name, d.ok ? 'ok' : 'missing');
 
@@ -628,6 +671,8 @@ function bootCatalog(games, base, cacheName, appVersion) {
 
       if (d.type === 'done') {
         eta.active = false;
+        // Download complete: unlock the games and switch to saved-files mode (once)
+        if (!autoSwitched) { autoSwitched = true; unlock(true); }
         const msg = d.ok + ' of ' + d.total + ' games ready' + (d.failed ? ' \u00b7 ' + d.failed + ' not found' : '');
         setPanel('Ready for offline use', msg, 100, false);
         $('pEta').textContent = d.bytes ? fmtBytes(d.bytes) + ' downloaded' : 'Complete';
@@ -704,6 +749,7 @@ const CATALOG_CSS = `
   .play { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; border:0; padding:8px 18px;
           border-radius:8px; cursor:pointer; font-weight:600; font-size:.85rem; flex-shrink:0; font-family:inherit; }
   .play:hover { filter:brightness(1.12); }
+  .play:disabled { opacity:.45; cursor:not-allowed; filter:none; }
   #empty { display:none; text-align:center; color:var(--muted); padding:50px 0; }
 
   #ver { position:fixed; right:12px; bottom:10px; z-index:5; font-size:.72rem; color:var(--muted);
