@@ -1,4 +1,4 @@
-const VERSION = '1.9';     // must match APP_VERSION in index.html
+const VERSION = '2.0';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
@@ -174,9 +174,10 @@ async function syncAll(games, base) {
   const startedAt = Date.now();
   const ctx = { bytes: 0 };
   const total = need.length;
-  let done = 0, ok = have.length, failed = 0;
+  let done = 0;
 
-  bc.postMessage({ type: 'start', total: total, cached: have.length, startedAt: startedAt });
+  // "saved" tells the game library which games are already on the device
+  bc.postMessage({ type: 'start', total: total, cached: have.length, startedAt: startedAt, saved: have });
 
   try {
     // 1) New games first, so the progress bar and time estimate reflect real downloads
@@ -184,7 +185,6 @@ async function syncAll(games, base) {
       let good = false;
       try { good = await grab(cache, urlOf(name), new Set(), 0, scopePath, ctx); } catch (err) {}
       done++;
-      if (good) ok++; else failed++;
       bc.postMessage({ type: 'game', name: name, ok: good });
       lastProgress = { type: 'progress', done: done, total: total, bytes: ctx.bytes, startedAt: startedAt };
       bc.postMessage(lastProgress);
@@ -199,7 +199,19 @@ async function syncAll(games, base) {
     lastProgress = null;
   }
 
-  bc.postMessage({ type: 'done', ok: ok, failed: failed, total: games.length, bytes: ctx.bytes });
+  // Report exactly which games are saved, so the game library does not have to look in storage itself
+  const saved = [];
+  for (const n of games) {
+    try { if (await cache.match(cleanKey(urlOf(n)))) saved.push(n); } catch (err) {}
+  }
+  bc.postMessage({
+    type: 'done',
+    ok: saved.length,
+    failed: games.length - saved.length,
+    total: games.length,
+    bytes: ctx.bytes,
+    saved: saved
+  });
 }
 
 // Save a file, then save the files it references (scripts, images, css, audio...)
