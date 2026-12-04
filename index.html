@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '1.7';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '1.8';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -539,22 +539,28 @@ function bootCatalog(games, base, cacheName, appVersion) {
     setTimeout(revokeBlobs, 500);
   };
 
-  $('fileInput').addEventListener('change', e => {
-    const file = e.target.files[0];
+  $('fileInput').addEventListener('change', async e => {
+    const input = e.target;
+    const file = input.files && input.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      current = null;
-      viaCache = false;
-      openOverlay();
-      loader.style.display = 'none';
-      frame.removeAttribute('srcdoc');
-      frame.src = URL.createObjectURL(new Blob([reader.result], { type: 'text/html' }));
-      e.target.value = '';
-    };
-    reader.readAsText(file);
-  });
 
+    current = null;
+    viaCache = false;
+    openOverlay();
+    showLoader('Opening ' + file.name + '\u2026', false);
+
+    try {
+      let html = await file.text();
+      // Relative files the game asks for are looked up in your offline folder
+      const tag = '<base href="' + base + '">';
+      html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + tag) : tag + html;
+      frame.srcdoc = html;
+      loader.style.display = 'none';
+    } catch (err) {
+      showLoader('Could not open that file. Make sure it is a single .html game file. Use the arrow at the top-left to go back.', true);
+    }
+    input.value = '';
+  });
   // ----- Download panel -----
   const eta = { active: false, rem: null, at: 0 };
   let t0 = 0;
