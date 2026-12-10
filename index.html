@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '2.2';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '2.3';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -42,7 +42,7 @@ const CLASSROOM = 'https://classroom.google.com';
 // Use the exact name from the games list below, in quotes, separated by commas. Example:
 //   const ONLINE_ALLOWED = ["slow-roads", "territorial-io"];
 const ONLINE_ALLOWED = [
-"geometry-dash"
+
 ];
 
 const games = [
@@ -649,32 +649,88 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
     loader.style.display = 'none';
     document.body.style.overflow = '';
     setTimeout(revokeBlobs, 500);
+    if (uploadUrl) { const u = uploadUrl; uploadUrl = null; setTimeout(() => URL.revokeObjectURL(u), 500); }
   };
 
-  // Upload your own .html game (not locked)
-  $('fileInput').addEventListener('change', async e => {
-    const input = e.target;
-    const file = input.files && input.files[0];
-    if (!file) return;
+  // ----- Upload your own .html game (not locked) -----
+  // Uses a Blob URL instead of turning the file into one big string, so large game bundles load without crashing.
+  // Uploaded games follow the online list too: the file name (without .html) must be on it to reach the internet.
+  const dropZone = $('dropZone'), upInput = $('fileInput');
+  const upStatus = $('upStatus'), upMeta = $('upMeta'), upBar = $('upBar'), upNet = $('upNet');
+  let uploadUrl = null;
 
-    current = null;
-    viaCache = false;
-    openOverlay();
-    showLoader('Opening ' + file.name + '\u2026', false);
+  function upSet(text, color, pct) {
+    upStatus.textContent = text;
+    upStatus.style.color = color || '';
+    upBar.style.width = pct + '%';
+    upBar.style.background = color === 'var(--ok)' ? 'var(--ok)' : color === 'var(--bad)' ? 'var(--bad)' : '';
+  }
+
+  // Find where to slip our tags in (right after <head>), reading only the first 64 KB of the file
+  async function insertPoint(file) {
+    const bytes = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+    let t = '';
+    for (let i = 0; i < bytes.length; i += 8192) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    for (const re of [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /<!doctype[^>]*>/i]) {
+      const m = re.exec(t);
+      if (m) return m.index + m[0].length;
+    }
+    return 0;
+  }
+
+  async function processFile(file) {
+    if (!file) return;
+    if (!/\.html?$/i.test(file.name)) {
+      upMeta.textContent = file.name;
+      upSet('That is not an .html file. Pick a single .html game file.', 'var(--bad)', 100);
+      return;
+    }
+    const upName = file.name.replace(/\.html?$/i, '');
+    const online = isOnline(upName);
+    upMeta.textContent = file.name + ' (' + fmtBytes(file.size) + ')';
+    upNet.textContent = online ? 'Online allowed' : 'Internet blocked';
+    upNet.className = 'up-net ' + (online ? 'on' : 'off');
+    upSet('Preparing file…', 'var(--accent)', 60);
 
     try {
-      let html = await file.text();
       // Relative files the game asks for are looked up in your offline folder
-      // Uploaded games are blocked from the internet unless the file name (without .html) is on the list
-      const upName = file.name.replace(/\.html?$/i, '');
-      const tag = (isOnline(upName) ? '' : cspTag) + '<base href="' + base + '">';
-      html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + tag) : tag + html;
-      frame.srcdoc = html;
-      loader.style.display = 'none';
+      const tags = (online ? '' : cspTag) + '<base href="' + base + '">';
+      const at = await insertPoint(file);
+      const blob = new Blob([file.slice(0, at), tags, file.slice(at)], { type: 'text/html;charset=utf-8' });
+      if (uploadUrl) URL.revokeObjectURL(uploadUrl);
+      uploadUrl = URL.createObjectURL(blob);
+
+      upSet('Launching…', 'var(--ok)', 100);
+      current = null;
+      viaCache = false;
+      openOverlay();
+      showLoader('Opening ' + file.name + '…', false);
+      frame.removeAttribute('srcdoc');
+      frame.onload = null;
+      frame.src = uploadUrl;
+      frame.addEventListener('load', function hide() {
+        frame.removeEventListener('load', hide);
+        loader.style.display = 'none';
+        upSet('Opened ' + file.name, 'var(--ok)', 100);
+      });
     } catch (err) {
+      upSet('Could not open that file.', 'var(--bad)', 100);
       showLoader('Could not open that file. Make sure it is a single .html game file. Use the arrow at the top-left to go back.', true);
     }
-    input.value = '';
+  }
+
+  dropZone.addEventListener('click', () => upInput.click());
+  dropZone.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); upInput.click(); } });
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) processFile(e.dataTransfer.files[0]);
+  });
+  upInput.addEventListener('change', e => {
+    if (e.target.files.length) processFile(e.target.files[0]);
+    e.target.value = '';
   });
 
   // ----- Download panel -----
@@ -808,12 +864,23 @@ const CATALOG_CSS = `
   #searchInput { width:100%; padding:11px 16px 11px 40px; font-size:.95rem; background:var(--surface);
                  border:1px solid var(--border); border-radius:10px; color:var(--text); outline:none; }
   #searchInput:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(91,140,255,.15); }
-  .upload { display:inline-flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border);
-            color:var(--text); padding:10px 14px; border-radius:10px; cursor:pointer; font-size:.88rem; font-weight:600;
-            font-family:inherit; }
-  .upload:hover { border-color:var(--accent); }
-  .upload svg { width:16px; height:16px; fill:currentColor; }
+  .uploader { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:14px; }
+  .drop-zone { display:flex; align-items:center; gap:12px; border:2px dashed var(--border); border-radius:10px;
+               padding:14px 16px; cursor:pointer; transition:border-color .2s, background .2s; outline:none; }
+  .drop-zone:hover, .drop-zone:focus, .drop-zone.dragover { border-color:var(--accent); background:rgba(91,140,255,.06); }
+  .drop-zone svg { width:22px; height:22px; fill:var(--accent); flex:none; }
+  .dz-title { font-weight:600; font-size:.9rem; }
+  .dz-sub { font-size:.75rem; color:var(--muted); margin-top:2px; }
   #fileInput { display:none; }
+  .up-status { margin-top:10px; }
+  .up-head { display:flex; gap:10px; align-items:center; font-size:.75rem; color:var(--muted); margin-bottom:6px; flex-wrap:wrap; }
+  #upMeta { margin-left:auto; font-family:ui-monospace, monospace; color:#7aa2ff; font-size:.72rem; overflow:hidden;
+            text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+  .up-net { font-weight:600; font-size:.7rem; padding:2px 8px; border-radius:999px; display:none; }
+  .up-net.on { display:inline-block; color:var(--ok); background:rgba(52,211,153,.12); }
+  .up-net.off { display:inline-block; color:var(--bad); background:rgba(248,113,113,.12); }
+  .up-track { height:5px; background:var(--surface2); border-radius:999px; overflow:hidden; }
+  #upBar { height:100%; width:0; background:var(--accent); transition:width .25s ease; }
 
   .chips { display:flex; gap:8px; margin-bottom:18px; flex-wrap:wrap; }
   .chip { background:transparent; border:1px solid var(--border); color:var(--muted); padding:6px 14px;
@@ -882,11 +949,19 @@ const CATALOG_BODY = `
         <svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
         <input type="text" id="searchInput" placeholder="Search games  (press / to focus)" autocomplete="off">
       </div>
-      <label for="fileInput" class="upload">
+    </div>
+
+    <div class="uploader">
+      <div class="drop-zone" id="dropZone" tabindex="0" role="button">
         <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18L5.3 8.7l1.4 1.4L11 5.8V16h2V5.8l4.3 4.3 1.4-1.4L12 2z"/></svg>
-        Upload .html game
-      </label>
-      <input type="file" id="fileInput" accept=".html">
+        <div><div class="dz-title">Click to browse or drop an .html game</div>
+        <div class="dz-sub">Large files load directly. Internet only if the file name is on the online list.</div></div>
+      </div>
+      <input type="file" id="fileInput" accept=".html,.htm,text/html">
+      <div class="up-status">
+        <div class="up-head"><span id="upStatus">Ready for file selection…</span><span id="upNet" class="up-net"></span><span id="upMeta"></span></div>
+        <div class="up-track"><div id="upBar"></div></div>
+      </div>
     </div>
 
     <div class="chips">
