@@ -1,4 +1,4 @@
-const VERSION = '2.1';     // must match APP_VERSION in index.html
+const VERSION = '2.2';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
@@ -36,12 +36,42 @@ function gameNameOf(url) {
   return rest.split('/')[0].replace(/\.html?$/i, '').toLowerCase();
 }
 
+// Which game made this request? (null if it is not a game)
+async function gameOfClient(id) {
+  if (!id) return null;
+  try {
+    const c = await self.clients.get(id);
+    if (!c) return null;
+    const u = new URL(c.url);
+    return u.pathname.includes('/offline/') ? gameNameOf(u) : null;
+  } catch (err) { return null; }
+}
+
+// Online-allowed games: go to the internet first so they always get live answers,
+// and fall back to the saved copy only when there is no connection
+async function onlineFirst(req, url) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await fetch(req);
+    if (res.status === 200 && !req.headers.get('range')) cache.put(cleanKey(url), res.clone()).catch(() => {});
+    return res;
+  } catch (err) {
+    return cacheFirst(req, url);
+  }
+}
+
+async function serveFile(e, req, url) {
+  const game = await gameOfClient(e.clientId);
+  if (game && (await getAllowed()).has(game)) return onlineFirst(req, url);
+  return cacheFirst(req, url);
+}
+
 // Serve a game page; games not on the list get a rule that blocks every outside address
 async function serveGamePage(req, url) {
+  const allowed = await getAllowed();
+  if (allowed.has(gameNameOf(url))) return onlineFirst(req, url);
   const res = await cacheFirst(req, url);
   if (res.status !== 200) return res;
-  const allowed = await getAllowed();
-  if (allowed.has(gameNameOf(url))) return res;
   const headers = new Headers(res.headers);
   headers.set('Content-Security-Policy', NO_NET_CSP);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: headers });
@@ -73,10 +103,14 @@ self.addEventListener('fetch', e => {
 
   // Tiny test page the game library uses to check (and wake) this worker
   if (url.pathname.endsWith('/__sw-ping')) {
-    e.respondWith(new Response(
-      '<!doctype html><meta charset="utf-8"><title>ok</title>SW ' + VERSION,
+    const sent = url.searchParams.get('online');
+    let list = null;
+    try { list = sent ? JSON.parse(sent) : null; } catch (err) {}
+    const ready = Array.isArray(list) ? saveAllowed(list) : Promise.resolve();
+    e.respondWith(ready.then(getAllowed).then(list => new Response(
+      '<!doctype html><meta charset="utf-8"><title>ok</title>SW ' + VERSION + ' online ' + list.size,
       { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
-    ));
+    )));
     return;
   }
 
@@ -85,7 +119,9 @@ self.addEventListener('fetch', e => {
   // Games and everything they load use the saved copy first.
   const isPage = req.mode === 'navigate' && !inGames;
   const isGamePage = inGames && (req.mode === 'navigate' || req.destination === 'iframe' || req.destination === 'document');
-  e.respondWith(isPage ? networkFirst(req) : isGamePage ? serveGamePage(req, url) : cacheFirst(req, url));
+  if (isPage) { e.respondWith(networkFirst(req)); return; }
+  if (isGamePage) { e.respondWith(serveGamePage(req, url)); return; }
+  e.respondWith(serveFile(e, req, url));
 });
 
 function cleanKey(url) {
