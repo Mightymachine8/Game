@@ -1,4 +1,4 @@
-const VERSION = '2.3';     // must match APP_VERSION in index.html
+const VERSION = '2.4';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
