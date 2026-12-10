@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '2.1';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '2.2';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
@@ -138,10 +138,12 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
   // ----- Version badge + worker check -----
   const verEl = $('ver');
   let lastWorker = 'checking\u2026';
+  let workerOnline = null;   // how many online-allowed games the worker has on its list
   function setVer(worker) {
     lastWorker = worker;
     verEl.textContent = 'v' + appVersion + ' \u00b7 worker ' + worker + ' \u00b7 storage ' + storageState +
-      (offlineMode ? ' \u00b7 saved-files mode' : '') + (navigator.onLine ? '' : ' \u00b7 offline');
+      (offlineMode ? ' \u00b7 saved-files mode' : '') +
+      (workerOnline === null ? '' : ' \u00b7 online list ' + workerOnline) + (navigator.onLine ? '' : ' \u00b7 offline');
   }
   setVer('checking\u2026');
 
@@ -168,6 +170,8 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
         try {
           const t = (probe.contentDocument.body.innerText || '').trim();
           const m = /^SW (\S+)/.exec(t);
+          const n = /online (\d+)/.exec(t);
+          if (n) workerOnline = parseInt(n[1], 10);
           if (m && !syncAsked) {
             // Ask the worker to start the download from here too (in case the first tab could not)
             try {
@@ -179,7 +183,8 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
         } catch (e) { finish(null); }
       };
       setTimeout(() => finish(null), 3000);
-      probe.src = base + '__sw-ping?t=' + Date.now();
+      // The online list rides along on every check, so the worker always has the current one
+      probe.src = base + '__sw-ping?t=' + Date.now() + '&online=' + encodeURIComponent(JSON.stringify(onlineAllowed || []));
     });
     return probing;
   }
@@ -553,6 +558,13 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
         showLoader(state[game] === 'missing'
           ? 'This game file was not found in your offline folder. Use the arrow at the top-left to go back.'
           : 'This game is not saved yet. Use the arrow at the top-left to go back.', true);
+        return;
+      }
+      // Online-allowed games run from their real address so their internet connections work
+      if (isOnline(game)) {
+        await wake();
+        if (current !== game) return;
+        frame.src = url;
         return;
       }
       triedCache = true;
