@@ -1,8 +1,81 @@
-const VERSION = '2.0';     // must match APP_VERSION in index.html
+const VERSION = '2.2';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
 let syncing = false;
 let lastProgress = null;
+
+// ---------- Internet access list ----------
+// The game library sends the list (ONLINE_ALLOWED in index.html). It is saved so it survives restarts.
+// Until a list arrives, every game is blocked from the internet.
+const LIST_KEY = new URL('__online-list', self.registration.scope).href;
+const NO_NET_CSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; form-action 'self'";
+let onlineAllowed = null;
+
+async function getAllowed() {
+  if (onlineAllowed) return onlineAllowed;
+  try {
+    const r = await (await caches.open(CACHE)).match(LIST_KEY);
+    onlineAllowed = new Set(r ? await r.json() : []);
+  } catch (err) { onlineAllowed = new Set(); }
+  return onlineAllowed;
+}
+
+async function saveAllowed(list) {
+  const clean = list.map(g => String(g).toLowerCase());
+  onlineAllowed = new Set(clean);
+  try {
+    await (await caches.open(CACHE)).put(LIST_KEY, new Response(JSON.stringify(clean),
+      { headers: { 'Content-Type': 'application/json' } }));
+  } catch (err) {}
+}
+
+// "offline/dadish-2.html" -> "dadish-2"
+function gameNameOf(url) {
+  let rest = url.pathname.slice(url.pathname.indexOf('/offline/') + 9);
+  try { rest = decodeURIComponent(rest); } catch (err) {}
+  return rest.split('/')[0].replace(/\.html?$/i, '').toLowerCase();
+}
+
+// Which game made this request? (null if it is not a game)
+async function gameOfClient(id) {
+  if (!id) return null;
+  try {
+    const c = await self.clients.get(id);
+    if (!c) return null;
+    const u = new URL(c.url);
+    return u.pathname.includes('/offline/') ? gameNameOf(u) : null;
+  } catch (err) { return null; }
+}
+
+// Online-allowed games: go to the internet first so they always get live answers,
+// and fall back to the saved copy only when there is no connection
+async function onlineFirst(req, url) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await fetch(req);
+    if (res.status === 200 && !req.headers.get('range')) cache.put(cleanKey(url), res.clone()).catch(() => {});
+    return res;
+  } catch (err) {
+    return cacheFirst(req, url);
+  }
+}
+
+async function serveFile(e, req, url) {
+  const game = await gameOfClient(e.clientId);
+  if (game && (await getAllowed()).has(game)) return onlineFirst(req, url);
+  return cacheFirst(req, url);
+}
+
+// Serve a game page; games not on the list get a rule that blocks every outside address
+async function serveGamePage(req, url) {
+  const allowed = await getAllowed();
+  if (allowed.has(gameNameOf(url))) return onlineFirst(req, url);
+  const res = await cacheFirst(req, url);
+  if (res.status !== 200) return res;
+  const headers = new Headers(res.headers);
+  headers.set('Content-Security-Policy', NO_NET_CSP);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: headers });
+}
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -30,10 +103,14 @@ self.addEventListener('fetch', e => {
 
   // Tiny test page the game library uses to check (and wake) this worker
   if (url.pathname.endsWith('/__sw-ping')) {
-    e.respondWith(new Response(
-      '<!doctype html><meta charset="utf-8"><title>ok</title>SW ' + VERSION,
+    const sent = url.searchParams.get('online');
+    let list = null;
+    try { list = sent ? JSON.parse(sent) : null; } catch (err) {}
+    const ready = Array.isArray(list) ? saveAllowed(list) : Promise.resolve();
+    e.respondWith(ready.then(getAllowed).then(list => new Response(
+      '<!doctype html><meta charset="utf-8"><title>ok</title>SW ' + VERSION + ' online ' + list.size,
       { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
-    ));
+    )));
     return;
   }
 
@@ -41,7 +118,10 @@ self.addEventListener('fetch', e => {
   // The launcher page goes network first so updates arrive.
   // Games and everything they load use the saved copy first.
   const isPage = req.mode === 'navigate' && !inGames;
-  e.respondWith(isPage ? networkFirst(req) : cacheFirst(req, url));
+  const isGamePage = inGames && (req.mode === 'navigate' || req.destination === 'iframe' || req.destination === 'document');
+  if (isPage) { e.respondWith(networkFirst(req)); return; }
+  if (isGamePage) { e.respondWith(serveGamePage(req, url)); return; }
+  e.respondWith(serveFile(e, req, url));
 });
 
 function cleanKey(url) {
@@ -132,6 +212,10 @@ self.addEventListener('message', e => {
   if (d.type === 'ping') {
     if (e.ports && e.ports[0]) e.ports[0].postMessage({ version: VERSION });
     return;
+  }
+
+  if (d.type === 'sync' && Array.isArray(d.online)) {
+    e.waitUntil(saveAllowed(d.online));
   }
 
   if (d.type === 'sync' && Array.isArray(d.games) && d.base) {
