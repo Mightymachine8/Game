@@ -32,9 +32,62 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '2.3';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '2.4';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
+
+// ---------- Changelog ----------
+// Shown when you click the version badge in the bottom-right. Add new versions at the TOP.
+// Format: { version: "2.5", date: "2026-12-11", changes: ["First change", "Second change"] },
+const CHANGELOG = [
+  { version: "2.4", date: "2026-12-10", changes: [
+    "Added this changelog. Click the version badge in the bottom-right to open it."
+  ]},
+  { version: "2.3", date: "2026-12-10", changes: [
+    "New drag-and-drop upload area with a status bar, file size, and progress.",
+    "Uploaded files load directly (Blob URL), so large game files no longer crash the tab.",
+    "Uploaded games follow the online list: Online allowed or Internet blocked is shown."
+  ]},
+  { version: "2.2", date: "2026-12-09", changes: [
+    "Fixed online-allowed games saying there was no internet.",
+    "Online-allowed games run from their real address and get live data first, saved copy only with no wifi.",
+    "Badge shows how many games are on the online list (online list N)."
+  ]},
+  { version: "2.1", date: "2026-12-09", changes: [
+    "Added the online list (ONLINE_ALLOWED): only listed games can reach the internet.",
+    "Every other game is blocked from the internet and uses only its saved files.",
+    "Games on the list show Online allowed under their name."
+  ]},
+  { version: "2.0", date: "2026-12-03", changes: [
+    "Fixed 0 saved and Not saved yet showing after the download finished.",
+    "Fixed Play getting stuck on loading.",
+    "Saved-files mode now stays on for good once it turns on."
+  ]},
+  { version: "1.9", date: "2026-12-03", changes: [
+    "Games are locked (Wait) until the download finishes.",
+    "Saved-files mode turns on by itself when the download is complete."
+  ]},
+  { version: "1.8", date: "2026-12-03", changes: [
+    "Fixed the .html upload button not opening games."
+  ]},
+  { version: "1.7", date: "2026-12-03", changes: [
+    "Went back to the original design so the main screen no longer loads through the website.",
+    "Fixed the worker not ready badge."
+  ]},
+  { version: "1.5 \u2013 1.6", date: "2026-12-03", changes: [
+    "Games could play straight from saved files with wifi off.",
+    "Tried new loading methods to fix black screens."
+  ]},
+  { version: "1.3 \u2013 1.4", date: "2026-12-03", changes: [
+    "Added the version badge in the bottom-right.",
+    "Fixed games saying no WiFi until clicked many times; the worker is woken before games load."
+  ]},
+  { version: "1.0 \u2013 1.2", date: "2026-12-03", changes: [
+    "Game library opens in an about:blank tab.",
+    "Games save to the device automatically for offline play.",
+    "Professional look, filters, progress bar, and time-remaining estimate."
+  ]}
+];
 
 // ---------- Internet access list ----------
 // Games on this list ARE allowed to reach the internet (online leaderboards, multiplayer, etc.).
@@ -42,7 +95,7 @@ const CLASSROOM = 'https://classroom.google.com';
 // Use the exact name from the games list below, in quotes, separated by commas. Example:
 //   const ONLINE_ALLOWED = ["slow-roads", "territorial-io"];
 const ONLINE_ALLOWED = [
-"geometry-dash"
+
 ];
 
 const games = [
@@ -96,7 +149,7 @@ const games = [
 const BASE = new URL('offline/', location.href).href;
 
 // ---------- This function runs INSIDE the about:blank tab ----------
-function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
+function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelog) {
   // ----- Internet access list -----
   const allowSet = new Set((onlineAllowed || []).map(g => String(g).toLowerCase()));
   const isOnline = g => allowSet.has(String(g).toLowerCase());
@@ -733,6 +786,29 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
     e.target.value = '';
   });
 
+  // ----- Changelog (click the version badge) -----
+  const logBox = $('changelog'), logList = $('logList');
+  (changelog || []).forEach((v, i) => {
+    const item = el('div', 'log-item');
+    const head = el('div', 'log-head');
+    const ver = el('span', 'log-ver'); ver.textContent = 'v' + v.version;
+    head.appendChild(ver);
+    if (i === 0) { const nw = el('span', 'log-new'); nw.textContent = 'Current'; head.appendChild(nw); }
+    const date = el('span', 'log-date'); date.textContent = v.date || '';
+    head.appendChild(date);
+    const ul = el('ul');
+    (v.changes || []).forEach(c => { const li = el('li'); li.textContent = c; ul.appendChild(li); });
+    item.append(head, ul);
+    logList.appendChild(item);
+  });
+  const openLog = () => { logBox.style.display = 'flex'; };
+  const closeLog = () => { logBox.style.display = 'none'; };
+  verEl.title = 'Click to see what\u2019s new';
+  verEl.onclick = openLog;
+  $('logClose').onclick = closeLog;
+  logBox.addEventListener('click', e => { if (e.target === logBox) closeLog(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLog(); });
+
   // ----- Download panel -----
   const eta = { active: false, rem: null, at: 0 };
   let t0 = 0;
@@ -907,7 +983,25 @@ const CATALOG_CSS = `
   #empty { display:none; text-align:center; color:var(--muted); padding:50px 0; }
 
   #ver { position:fixed; right:12px; bottom:10px; z-index:5; font-size:.72rem; color:var(--muted);
-         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
+         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; cursor:pointer; }
+  #ver:hover { color:var(--text); border-color:var(--accent); }
+  #changelog { display:none; position:fixed; inset:0; z-index:99995; background:rgba(5,7,12,.7);
+               align-items:center; justify-content:center; padding:16px; }
+  .log-card { background:var(--surface); border:1px solid var(--border); border-radius:14px; width:100%; max-width:520px;
+              max-height:80vh; display:flex; flex-direction:column; box-shadow:0 25px 50px -12px rgba(0,0,0,.6); }
+  .log-top { display:flex; align-items:center; justify-content:space-between; padding:16px 18px; border-bottom:1px solid var(--border); }
+  .log-top h2 { margin:0; font-size:1.05rem; }
+  #logClose { background:none; border:0; color:var(--muted); font-size:1.5rem; line-height:1; cursor:pointer; padding:0 4px; }
+  #logClose:hover { color:var(--text); }
+  #logList { overflow-y:auto; padding:6px 18px 16px; }
+  .log-item { padding:12px 0; border-bottom:1px solid var(--border); }
+  .log-item:last-child { border-bottom:0; }
+  .log-head { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .log-ver { font-weight:700; font-size:.9rem; }
+  .log-new { font-size:.68rem; font-weight:600; color:var(--ok); background:rgba(52,211,153,.12); padding:2px 8px; border-radius:999px; }
+  .log-date { margin-left:auto; font-size:.72rem; color:var(--muted); }
+  .log-item ul { margin:0; padding-left:18px; }
+  .log-item li { font-size:.83rem; color:#c3cad8; line-height:1.5; margin:2px 0; }
 
   #gameOverlay { display:none; position:fixed; inset:0; background:#000; z-index:99990; }
   #gameFrame { width:100%; height:100%; border:none; display:block; }
@@ -976,6 +1070,13 @@ const CATALOG_BODY = `
 
   <div id="ver"></div>
 
+  <div id="changelog">
+    <div class="log-card">
+      <div class="log-top"><h2>What\u2019s new</h2><button id="logClose" aria-label="Close">\u00d7</button></div>
+      <div id="logList"></div>
+    </div>
+  </div>
+
   <div id="gameOverlay">
     <div id="loader"><div id="spinner"></div><div id="loaderText"></div></div>
     <div id="backBtn"><span>&#8592;</span><span class="t">Back to Catalog</span></div>
@@ -998,7 +1099,7 @@ function launchCloak() {
     '<script>(' + bootCatalog.toString() + ')(' +
       JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' +
       JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ',' +
-      JSON.stringify(ONLINE_ALLOWED) + ');<\/script>' +
+      JSON.stringify(ONLINE_ALLOWED) + ',' + JSON.stringify(CHANGELOG) + ');<\/script>' +
     '</body></html>'
   );
   doc.close();
