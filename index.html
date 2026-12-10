@@ -32,18 +32,30 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '2.0';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '2.1';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
+// ---------- Internet access list ----------
+// Games on this list ARE allowed to reach the internet (online leaderboards, multiplayer, etc.).
+// Every game NOT on this list is blocked from the internet and can only use its saved files.
+// Use the exact name from the games list below, in quotes, separated by commas. Example:
+//   const ONLINE_ALLOWED = ["slow-roads", "territorial-io"];
+const ONLINE_ALLOWED = [
+
+];
+
 const games = [
-   "2048-cupcakes", "2048", "8-ball-classic", "Beta_1.3", "Indev", "agar-io-lite",
+  "1-on-1-soccer", "1-on-1-tennis", "1.5", "1.8", "12-mini-battles",
+  "2048-cupcakes", "2048", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev", "agar-io-lite",
   "age-of-war-2", "age-of-war", "ages-of-conflict", "among-us", "angry-birds-showdown", "angry-birds-space", "angry-birds",
   "awesome-tanks-2", "awesome-tanks", "backrooms", "bacon-may-die", "bad-ice-cream-2", "bad-ice-cream-3", "bad-ice-cream",
   "bad-piggies", "baseball-bros", "basket-bros", "basket-random", "basketball-legends",
-  "basketball-stars", "bit-planes", "blocky-snakes", "bloons-TD-4", "bloons-TD-5",
-  "bloxorz", "blumgi-racers", "blumgi-rocket", "bob-the-robber-5", "boxing-random",
-  "bubble-shooter", "candy-crush", "capybara-clicker", "car-drawing",
+  "basketball-stars", "bit-planes", "blocky-snakes", "bloons-TD-2", "bloons-TD-3", "bloons-TD-4", "bloons-TD-5",
+  "bloons-TD", "bloxorz", "blumgi-racers", "blumgi-rocket", "bob-the-robber-2", "bob-the-robber-5", "bob-the-robber",
+  "breaking-the-bank", "bubble-shooter", "candy-crush", "capybara-clicker", "car-drawing",
+  "car-king-arena", "chess", "choppy-orc", "circloO-2", "circloO", "clash-of-vikings", "cleanup-io", "cluster-rush",
+  "cookie-clicker", "crazy-cars", "crazy-motorcycle", "crossy-road", "cut-the-rope",
   "dadish-2", "dadish-3", "dadish", "death-chase", "death-run-3D", "demolition-derby-crash-racing", "doodle-jump", "draw-climber",
   "dreadhead-parkour", "drift-boss", "drive-mad", "duck-life-2", "duck-life-3", "duck-life-4", "duck-life-5", "duck-life",
   "ducklings-io", "eagle-ride", "earn-to-die-2", "earn-to-die", "eggy-car", "elastic-face", "escape-road-2", "escape-road",
@@ -84,7 +96,13 @@ const games = [
 const BASE = new URL('offline/', location.href).href;
 
 // ---------- This function runs INSIDE the about:blank tab ----------
-function bootCatalog(games, base, cacheName, appVersion) {
+function bootCatalog(games, base, cacheName, appVersion, onlineAllowed) {
+  // ----- Internet access list -----
+  const allowSet = new Set((onlineAllowed || []).map(g => String(g).toLowerCase()));
+  const isOnline = g => allowSet.has(String(g).toLowerCase());
+  // Blocks every address outside this site; the game can still use its saved files
+  const NO_NET_CSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; form-action 'self'";
+  const cspTag = '<meta http-equiv="Content-Security-Policy" content="' + NO_NET_CSP + '">';
   const $ = id => document.getElementById(id);
   const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
   const grid = $('gameGrid'), overlay = $('gameOverlay'), frame = $('gameFrame');
@@ -153,7 +171,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
           if (m && !syncAsked) {
             // Ask the worker to start the download from here too (in case the first tab could not)
             try {
-              probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'sync', games: games, base: base });
+              probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'sync', games: games, base: base, online: onlineAllowed || [] });
               syncAsked = true;
             } catch (e) {}
           }
@@ -395,6 +413,12 @@ function bootCatalog(games, base, cacheName, appVersion) {
     const shim = doc.createElement('script');
     shim.textContent = '(' + gameShim.toString() + ')(' + JSON.stringify(cacheName) + ');';
     head.insertBefore(shim, baseTag.nextSibling);
+    if (!isOnline(game)) {
+      const meta = doc.createElement('meta');
+      meta.setAttribute('http-equiv', 'Content-Security-Policy');
+      meta.setAttribute('content', NO_NET_CSP);
+      head.insertBefore(meta, head.firstChild);   // must come first so it applies to everything
+    }
 
     return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
   }
@@ -432,7 +456,7 @@ function bootCatalog(games, base, cacheName, appVersion) {
 
     const info = el('div', 'info');
     const title = el('div', 'name'); title.textContent = name;
-    const sub = el('div', 'sub'); sub.textContent = 'Not saved yet';
+    const sub = el('div', 'sub'); sub.textContent = 'Not saved yet' + netNote(game);
     info.append(title, sub);
 
     const btn = el('button', 'play');
@@ -446,13 +470,15 @@ function bootCatalog(games, base, cacheName, appVersion) {
     cards[game] = { card, sub };
   });
 
+  function netNote(game) { return isOnline(game) ? ' \u00b7 Online allowed' : ''; }
+
   function mark(game, s) {
     state[game] = s;
     const c = cards[game];
     if (!c) return;
     c.card.classList.toggle('ok', s === 'ok');
     c.card.classList.toggle('missing', s === 'missing');
-    c.sub.textContent = s === 'ok' ? 'Saved offline' : s === 'missing' ? 'File not found' : 'Not saved yet';
+    c.sub.textContent = (s === 'ok' ? 'Saved offline' : s === 'missing' ? 'File not found' : 'Not saved yet') + netNote(game);
     updateCounts();
   }
 
@@ -627,7 +653,9 @@ function bootCatalog(games, base, cacheName, appVersion) {
     try {
       let html = await file.text();
       // Relative files the game asks for are looked up in your offline folder
-      const tag = '<base href="' + base + '">';
+      // Uploaded games are blocked from the internet unless the file name (without .html) is on the list
+      const upName = file.name.replace(/\.html?$/i, '');
+      const tag = (isOnline(upName) ? '' : cspTag) + '<base href="' + base + '">';
       html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + tag) : tag + html;
       frame.srcdoc = html;
       loader.style.display = 'none';
@@ -882,7 +910,8 @@ function launchCloak() {
     '<style>' + CATALOG_CSS + '</style></head><body>' + CATALOG_BODY +
     '<script>(' + bootCatalog.toString() + ')(' +
       JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' +
-      JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ');<\/script>' +
+      JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ',' +
+      JSON.stringify(ONLINE_ALLOWED) + ');<\/script>' +
     '</body></html>'
   );
   doc.close();
@@ -891,7 +920,7 @@ function launchCloak() {
   const go = () => window.location.replace(CLASSROOM);
   if ('serviceWorker' in navigator) {
     const ready = navigator.serviceWorker.ready.then(reg => {
-      if (reg.active) reg.active.postMessage({ type: 'sync', games: games, base: BASE });
+      if (reg.active) reg.active.postMessage({ type: 'sync', games: games, base: BASE, online: ONLINE_ALLOWED });
     });
     Promise.race([ready, new Promise(r => setTimeout(r, 6000))]).then(go, go);
   } else {
