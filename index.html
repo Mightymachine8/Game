@@ -32,14 +32,31 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Settings ----------
-const APP_VERSION = '2.4';                           // shown bottom-right; must match VERSION in sw.js
+const APP_VERSION = '2.6';                           // shown bottom-right; must match VERSION in sw.js
 const CACHE_NAME = 'games-v2';                       // must match CACHE in sw.js
 const CLASSROOM = 'https://classroom.google.com';
 
 // ---------- Changelog ----------
-// Shown when you click the version badge in the bottom-right. Add new versions at the TOP.
-// Format: { version: "2.5", date: "2026-12-11", changes: ["First change", "Second change"] },
+// Opens from the "What's new" button at the top-right. Add new versions at the TOP.
+// Format: { version: "2.6", date: "2026-12-16", changes: ["First change", "Second change"] },
 const CHANGELOG = [
+  { version: "2.6", date: "2026-12-15", changes: [
+    "Download progress bar when you press Play, with files saved and size so far.",
+    "A game that is fully saved is never downloaded again. An interrupted download picks up where it stopped.",
+    "New shelves at the top: Recently played, Favorites and Most popular.",
+    "Star button on every game to add it to Favorites (new Favorites filter too).",
+    "Clear saved games button (asks you to tap twice) and a storage used readout.",
+    "Saved games show their size.",
+    "Retry button on every error screen.",
+    "Update notice: a bar appears when a newer version of the site is available."
+  ]},
+  { version: "2.5", date: "2026-12-15", changes: [
+    "The changelog now has its own button (What's new) at the top-right.",
+    "Games no longer all download at once. Each game downloads the first time you press Play, and a download screen shows while it saves.",
+    "Games are never locked. Play works right away.",
+    "The panel now shows how many games are saved on this device. Saved games still play with wifi off.",
+    "A game that is not saved yet and has no wifi now says so instead of hanging."
+  ]},
   { version: "2.4", date: "2026-12-10", changes: [
     "Added this changelog. Click the version badge in the bottom-right to open it."
   ]},
@@ -98,6 +115,14 @@ const ONLINE_ALLOWED = [
 "geometry-dash", "polytrack", "geoguessr"
 ];
 
+// ---------- Most popular shelf ----------
+// Names must match the games list below. Edit this list any time to change the shelf.
+const POPULAR = [
+  "slope", "run-3", "subway-surfers-san-francisco", "cookie-clicker", "2048", "among-us", "fnaf",
+  "retro-bowl", "moto-x3m", "geometry-dash", "drive-mad", "happy-wheels", "basketball-stars",
+  "papas-pizzeria", "tunnel-rush", "fireboy-and-watergirl", "bloons-TD-5", "crossy-road", "vex-7", "stickman-hook"
+];
+
 const games = [
   "1-on-1-soccer", "1-on-1-tennis", "1.5", "1.8", "12-mini-battles",
   "2048-cupcakes", "2048", "8-ball-classic", "Alpha_1.2.6", "Beta_1.3", "Indev", "agar-io-lite",
@@ -149,7 +174,7 @@ const games = [
 const BASE = new URL('offline/', location.href).href;
 
 // ---------- This function runs INSIDE the about:blank tab ----------
-function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelog) {
+function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelog, popularList) {
   // ----- Internet access list -----
   const allowSet = new Set((onlineAllowed || []).map(g => String(g).toLowerCase()));
   const isOnline = g => allowSet.has(String(g).toLowerCase());
@@ -166,22 +191,29 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
   const cards = {};
   let filter = 'all', query = '';
   let current = null, viaCache = false, triedCache = false, offlineMode = false, attempt = 0;
-  let ready = false, autoSwitched = false, syncAsked = false, stallTimer = null;
+  let syncAsked = false;
   let storageState = 'checking\u2026';
   let pageBlobs = [];
+  const pendingDl = {};        // game -> function that finishes a waiting download
+  const dlPromises = {};       // game -> promise of a download in progress (never start a second one)
+  let lastPlayed = null;       // for the Retry button
+
+  // Favorites, recently played and saved sizes are remembered on this device
+  const store = {
+    get(k, def) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch (e) { return def; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const known = new Set(games);
+  let favs = store.get('gh-favs', []).filter(g => known.has(g));
+  let recents = store.get('gh-recent', []).filter(g => known.has(g)).slice(0, 8);
+  let sizes = store.get('gh-sizes', {});
+  const popular = (popularList || []).filter(g => known.has(g));
 
   const pretty = name => name.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const urlOf = g => base + encodeURIComponent(g) + '.html';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => null)]);
 
-  function fmtTime(s) {
-    s = Math.max(0, Math.round(s));
-    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-    if (h) return h + 'h ' + m + 'm';
-    if (m) return m + 'm ' + sec + 's';
-    return sec + 's';
-  }
   function fmtBytes(b) {
     if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
     if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
@@ -226,9 +258,9 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
           const n = /online (\d+)/.exec(t);
           if (n) workerOnline = parseInt(n[1], 10);
           if (m && !syncAsked) {
-            // Ask the worker to start the download from here too (in case the first tab could not)
+            // Give the worker the online list (nothing is downloaded here any more)
             try {
-              probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'sync', games: games, base: base, online: onlineAllowed || [] });
+              probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'online-list', online: onlineAllowed || [] });
               syncAsked = true;
             } catch (e) {}
           }
@@ -287,38 +319,11 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     return [ownCache, storeCache].filter(Boolean);
   }
 
-  // ----- Lock the games until the download is finished -----
+  // Saved-files mode is on only while there is no wifi
   function setMode(on) {
     offlineMode = on;
     setVer(lastWorker);
   }
-
-  function lockGames(locked) {
-    ready = !locked;
-    grid.querySelectorAll('.play').forEach(b => {
-      b.disabled = locked;
-      b.textContent = locked ? 'Wait' : 'Play';
-      b.title = locked ? 'Games unlock when the download finishes' : '';
-    });
-  }
-
-  // Unlock the games, and (when the download really completed) switch saved-files mode on for good
-  function unlock(switchMode, note) {
-    clearTimeout(stallTimer);
-    lockGames(false);
-    if (switchMode) setMode(true);
-    if (note) $('pSub').textContent = note;
-  }
-
-  // If the worker never reports, don't keep the games locked forever
-  function armStall(ms) {
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => {
-      if (ready) return;
-      unlock(false, 'The background download did not finish, so games are unlocked but may need wifi.');
-    }, ms);
-  }
-  armStall(12000);
 
   // ----- Saved-files mode: rebuilds the game page from saved files -----
 
@@ -517,15 +522,18 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     const sub = el('div', 'sub'); sub.textContent = 'Not saved yet' + netNote(game);
     info.append(title, sub);
 
+    const star = el('button', 'star');
+    star.type = 'button';
+    star.onclick = () => toggleFav(game);
+
     const btn = el('button', 'play');
-    btn.textContent = ready ? 'Play' : 'Wait';
-    btn.disabled = !ready;
-    btn.title = ready ? '' : 'Games unlock when the download finishes';
+    btn.textContent = 'Play';
     btn.onclick = () => play(game);
 
-    card.append(av, info, btn);
+    card.append(av, info, star, btn);
     grid.appendChild(card);
-    cards[game] = { card, sub };
+    cards[game] = { card, sub, star };
+    paintStar(game);
   });
 
   function netNote(game) { return isOnline(game) ? ' \u00b7 Online allowed' : ''; }
@@ -536,8 +544,59 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     if (!c) return;
     c.card.classList.toggle('ok', s === 'ok');
     c.card.classList.toggle('missing', s === 'missing');
-    c.sub.textContent = (s === 'ok' ? 'Saved offline' : s === 'missing' ? 'File not found' : 'Not saved yet') + netNote(game);
+    c.sub.textContent = (s === 'ok' ? 'Saved offline' + (sizes[game] ? ' \u00b7 ' + fmtBytes(sizes[game]) : '') :
+                         s === 'missing' ? 'File not found' : 'Not saved yet') + netNote(game);
     updateCounts();
+  }
+
+  function paintStar(game) {
+    const on = favs.includes(game), c = cards[game];
+    c.star.textContent = on ? '\u2605' : '\u2606';
+    c.star.classList.toggle('on', on);
+    c.star.title = on ? 'Remove from Favorites' : 'Add to Favorites';
+    c.star.setAttribute('aria-label', c.star.title);
+  }
+  function toggleFav(game) {
+    favs = favs.includes(game) ? favs.filter(g => g !== game) : [game].concat(favs);
+    store.set('gh-favs', favs);
+    paintStar(game);
+    updateCounts();
+    renderShelves();
+  }
+
+  // ----- Shelves: Recently played, Favorites, Most popular -----
+  function renderShelves() {
+    const box = $('shelves');
+    box.textContent = '';
+    const show = !query && filter === 'all';
+    box.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    [['Recently played', recents], ['Favorites', favs], ['Most popular', popular]].forEach(pair => {
+      if (!pair[1].length) return;
+      const sec = el('div', 'shelf');
+      const h = el('div', 'shelf-title'); h.textContent = pair[0];
+      const row = el('div', 'shelf-row');
+      pair[1].forEach(g => {
+        const t = el('button', 'tile');
+        t.type = 'button';
+        const dot = el('span', 'tile-dot');
+        dot.style.background = cards[g].card.querySelector('.avatar').style.background;
+        dot.textContent = cards[g].card.querySelector('.avatar').textContent;
+        const nm = el('span', 'tile-name'); nm.textContent = pretty(g);
+        t.append(dot, nm);
+        if (state[g] === 'ok') { const ok = el('span', 'tile-ok'); ok.textContent = '\u2713'; ok.title = 'Saved'; t.appendChild(ok); }
+        t.onclick = () => play(g);
+        row.appendChild(t);
+      });
+      sec.append(h, row);
+      box.appendChild(sec);
+    });
+  }
+
+  function setPanel(title, sub, pct) {
+    $('pTitle').textContent = title;
+    $('pSub').textContent = sub;
+    $('pFill').style.width = pct + '%';
   }
 
   function updateCounts() {
@@ -547,6 +606,11 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     $('chipAll').textContent = 'All (' + games.length + ')';
     $('chipOk').textContent = 'Saved (' + ok + ')';
     $('chipNo').textContent = 'Not saved (' + (games.length - ok) + ')';
+    $('chipFav').textContent = '\u2605 Favorites (' + favs.length + ')';
+    setPanel('Games download when you press Play',
+             ok + ' of ' + games.length + ' saved on this device',
+             Math.round(ok / games.length * 100));
+    panel.classList.toggle('done', ok === games.length);
     if (filter !== 'all') applyFilters();
   }
 
@@ -555,19 +619,21 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     for (const g of games) {
       const c = cards[g].card;
       const okQuery = c.dataset.name.includes(query);
-      const okFilter = filter === 'all' || (filter === 'ok' ? state[g] === 'ok' : state[g] !== 'ok');
+      const okFilter = filter === 'all' || (filter === 'ok' ? state[g] === 'ok' :
+                       filter === 'fav' ? favs.includes(g) : state[g] !== 'ok');
       const show = okQuery && okFilter;
       c.style.display = show ? 'flex' : 'none';
       if (show) shown++;
     }
     $('empty').style.display = shown ? 'none' : 'block';
+    renderShelves();
   }
 
   $('searchInput').addEventListener('input', e => { query = e.target.value.toLowerCase().trim(); applyFilters(); });
-  [['chipAll', 'all'], ['chipOk', 'ok'], ['chipNo', 'no']].forEach(pair => {
+  [['chipAll', 'all'], ['chipOk', 'ok'], ['chipNo', 'no'], ['chipFav', 'fav']].forEach(pair => {
     $(pair[0]).onclick = () => {
       filter = pair[1];
-      ['chipAll', 'chipOk', 'chipNo'].forEach(id => $(id).classList.toggle('active', id === pair[0]));
+      ['chipAll', 'chipOk', 'chipNo', 'chipFav'].forEach(id => $(id).classList.toggle('active', id === pair[0]));
       applyFilters();
     };
   });
@@ -575,19 +641,112 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); $('searchInput').focus(); }
   });
 
+  // ----- Download one game when Play is pressed -----
+  // Asks the worker to save this one game (and the files it needs), then waits for its answer.
+  // Resolves to 'ok', 'missing' (404), 'fail', or null (no answer in time).
+  // If a download for this game is already running, this joins it instead of starting another.
+  function downloadGame(game) {
+    if (dlPromises[game]) return dlPromises[game];
+    const p = (async () => {
+      await wake();
+      return new Promise(resolve => {
+        let done = false;
+        const timer = setTimeout(() => finish(null), 90000);
+        const finish = v => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          delete pendingDl[game];
+          resolve(v);
+        };
+        pendingDl[game] = finish;
+        try {
+          probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'fetch-game', game: game, base: base });
+        } catch (e) { finish(null); }
+      });
+    })();
+    dlPromises[game] = p;
+    p.then(() => { delete dlPromises[game]; }, () => { delete dlPromises[game]; });
+    return p;
+  }
+
+  // Progress bar on the loading screen
+  let dlMax = 0;
+  function dlReset() {
+    dlMax = 0;
+    $('dlFill').style.width = '0%';
+    $('dl').classList.add('wait');
+    $('dlInfo').textContent = 'Starting\u2026';
+  }
+  function dlShow(done, found, bytes) {
+    $('dl').classList.remove('wait');
+    const pct = found ? Math.min(99, Math.round(done / found * 100)) : 0;
+    dlMax = Math.max(dlMax, pct);                        // never goes backwards
+    $('dlFill').style.width = dlMax + '%';
+    $('dlInfo').textContent = done + ' of ' + found + ' files' + (bytes ? ' \u00b7 ' + fmtBytes(bytes) : '') + ' \u00b7 ' + dlMax + '%';
+  }
+
+  function resetAllCards() {
+    games.forEach(g => {
+      state[g] = 'new';
+      const c = cards[g];
+      c.card.classList.remove('ok', 'missing');
+      c.sub.textContent = 'Not saved yet' + netNote(g);
+    });
+    sizes = {};
+    store.set('gh-sizes', sizes);
+    updateCounts();
+    renderShelves();
+    refreshUsage();
+  }
+
+  try {
+    const bc = new BroadcastChannel('games-sync');
+    bc.onmessage = ev => {
+      const d = ev.data || {};
+
+      if (d.type === 'fetch-progress') {
+        if (current === d.name && $('dl').style.display === 'block') dlShow(d.done, d.found, d.bytes);
+        return;
+      }
+
+      if (d.type === 'cleared') { finishClear(); return; }
+
+      if (d.type !== 'fetched') return;
+      if (d.ok && d.bytes) { sizes[d.name] = d.bytes; store.set('gh-sizes', sizes); }
+      if (d.ok) mark(d.name, 'ok');
+      else if (d.missing) mark(d.name, 'missing');
+      if (d.ok && !d.already && current === d.name && $('dl').style.display === 'block') {
+        $('dl').classList.remove('wait');
+        $('dlFill').style.width = '100%';
+        $('dlInfo').textContent = 'Saved' + (d.bytes ? ' \u00b7 ' + fmtBytes(d.bytes) : '') + ' \u00b7 100%';
+      }
+      if (pendingDl[d.name]) pendingDl[d.name](d.ok ? 'ok' : d.missing ? 'missing' : 'fail');
+      renderShelves();
+      refreshUsage();
+    };
+  } catch (e) {}
+
   // ----- Playing a game -----
-  function showLoader(text, isError) {
+  // opts.dl shows the download progress bar; errors show a Retry button when a game was being played
+  function showLoader(text, isError, opts) {
     loaderText.textContent = text;
     spinner.style.display = isError ? 'none' : 'block';
+    $('dl').style.display = opts && opts.dl ? 'block' : 'none';
+    $('retryBtn').style.display = isError && lastPlayed ? 'inline-block' : 'none';
     loader.style.display = 'flex';
   }
+  $('retryBtn').onclick = () => { if (lastPlayed) play(lastPlayed); };
   function openOverlay() { overlay.style.display = 'block'; document.body.style.overflow = 'hidden'; }
 
   const FAIL_TEXT = 'Could not load this game offline. Make sure it finished saving while online, then try again. Use the arrow at the top-left to go back.';
 
   async function play(game) {
-    if (!ready) return;                    // games stay locked until the download is finished
     current = game;
+    lastPlayed = game;
+    recents = [game].concat(recents.filter(g => g !== game)).slice(0, 8);
+    store.set('gh-recent', recents);
+    renderShelves();
     viaCache = false;
     triedCache = false;
     attempt = 0;
@@ -598,22 +757,34 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
 
     // Never sit on "Loading" forever
     setTimeout(() => {
-      if (current === game && loader.style.display !== 'none' && spinner.style.display !== 'none') {
+      if (current === game && loader.style.display !== 'none' && spinner.style.display !== 'none' && $('dl').style.display === 'none') {
         loaderText.textContent = 'Still loading ' + pretty(game) + '\u2026 If nothing happens, use the arrow at the top-left and try again.';
       }
-    }, 15000);
+    }, 25000);
 
-    const saved = state[game] === 'ok';
+    setMode(!navigator.onLine);            // saved-files mode only when there is no wifi
 
-    // Saved-files mode (turns on by itself once the download is complete)
-    if (offlineMode) {
-      if (!saved) {
-        showLoader(state[game] === 'missing'
-          ? 'This game file was not found in your offline folder. Use the arrow at the top-left to go back.'
-          : 'This game is not saved yet. Use the arrow at the top-left to go back.', true);
+    // 1) Not saved yet: download just this game now
+    if (state[game] !== 'ok') {
+      if (!navigator.onLine) {
+        showLoader('This game is not saved yet and there is no wifi. Connect once and press Play to save it. Use the arrow at the top-left to go back.', true);
         return;
       }
-      // Online-allowed games run from their real address so their internet connections work
+      showLoader('Downloading ' + pretty(game) + ' for offline use\u2026', false, { dl: true });
+      dlReset();
+      const r = await downloadGame(game);
+      if (current !== game) return;
+      if (r === 'missing') {
+        current = null;
+        showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
+        return;
+      }
+      showLoader('Loading ' + pretty(game) + '\u2026' + (sizes[game] ? ' (saved ' + fmtBytes(sizes[game]) + ')' : ''), false);
+    }
+
+    // 2) No wifi: run from saved files
+    if (offlineMode) {
+      // Online-allowed games run from their real address (the worker falls back to the saved copy)
       if (isOnline(game)) {
         await wake();
         if (current !== game) return;
@@ -631,23 +802,7 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
       return;
     }
 
-    // Normal mode: a game that is not saved yet needs the network
-    if (!saved) {
-      try {
-        const r = await fetch(url);
-        if (r.status === 404) {
-          current = null;
-          mark(game, 'missing');
-          showLoader('This game file is missing (error 404). Check that offline/' + game + '.html exists in your repo. Use the arrow at the top-left to go back.', true);
-          return;
-        }
-      } catch (err) {
-        showLoader('Not saved yet and no connection. Use the arrow at the top-left to go back.', true);
-        return;
-      }
-    }
-
-    if (current !== game) return;
+    // 3) Wifi: normal load (the worker serves the saved copy, or saves it as it loads)
     await wake();                          // wake the worker before loading the game
     if (current !== game) return;
     frame.src = url;
@@ -705,7 +860,7 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     if (uploadUrl) { const u = uploadUrl; uploadUrl = null; setTimeout(() => URL.revokeObjectURL(u), 500); }
   };
 
-  // ----- Upload your own .html game (not locked) -----
+  // ----- Upload your own .html game -----
   // Uses a Blob URL instead of turning the file into one big string, so large game bundles load without crashing.
   // Uploaded games follow the online list too: the file name (without .html) must be on it to reach the internet.
   const dropZone = $('dropZone'), upInput = $('fileInput');
@@ -744,6 +899,7 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     upNet.textContent = online ? 'Online allowed' : 'Internet blocked';
     upNet.className = 'up-net ' + (online ? 'on' : 'off');
     upSet('Preparing file…', 'var(--accent)', 60);
+    lastPlayed = null;                      // uploads have no Retry button
 
     try {
       // Relative files the game asks for are looked up in your offline folder
@@ -759,7 +915,6 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
       openOverlay();
       showLoader('Opening ' + file.name + '…', false);
       frame.removeAttribute('srcdoc');
-      frame.onload = null;
       frame.src = uploadUrl;
       frame.addEventListener('load', function hide() {
         frame.removeEventListener('load', hide);
@@ -786,7 +941,7 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
     e.target.value = '';
   });
 
-  // ----- Changelog (click the version badge) -----
+  // ----- Changelog (the "What's new" button at the top-right) -----
   const logBox = $('changelog'), logList = $('logList');
   (changelog || []).forEach((v, i) => {
     const item = el('div', 'log-item');
@@ -803,104 +958,97 @@ function bootCatalog(games, base, cacheName, appVersion, onlineAllowed, changelo
   });
   const openLog = () => { logBox.style.display = 'flex'; };
   const closeLog = () => { logBox.style.display = 'none'; };
-  verEl.title = 'Click to see what\u2019s new';
-  verEl.onclick = openLog;
+  $('logBtn').onclick = openLog;
   $('logClose').onclick = closeLog;
   logBox.addEventListener('click', e => { if (e.target === logBox) closeLog(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLog(); });
 
-  // ----- Download panel -----
-  const eta = { active: false, rem: null, at: 0 };
-  let t0 = 0;
-
-  function setPanel(title, sub, pct, busy) {
-    $('pTitle').textContent = title;
-    $('pSub').textContent = sub + (ready ? '' : ' \u00b7 Games unlock when the download finishes');
-    $('pFill').style.width = pct + '%';
-    panel.classList.toggle('busy', !!busy);
+  // ----- Storage used + Clear saved games -----
+  async function refreshUsage() {
+    try {
+      const e = await navigator.storage.estimate();
+      $('pEta').textContent = 'Site storage used: ' + fmtBytes(e.usage || 0);
+    } catch (err) {}
   }
 
-  function renderEta() {
-    if (!eta.active) return;
-    const out = $('pEta');
-    if (eta.rem == null) { out.textContent = 'Estimating time\u2026'; return; }
-    const left = Math.max(0, eta.rem - (Date.now() - eta.at) / 1000);
-    out.textContent = left < 2 ? 'Almost done' : 'About ' + fmtTime(left) + ' remaining';
+  const clearBtn = $('clearBtn');
+  let clearArmed = false, clearTimer = null, clearWait = null;
+  function disarm() { clearArmed = false; clearBtn.textContent = 'Clear saved games'; clearBtn.classList.remove('armed'); }
+  function finishClear() {
+    clearTimeout(clearWait);
+    resetAllCards();
+    clearBtn.disabled = false;
+    disarm();
   }
-  setInterval(renderEta, 1000);
+  // If the worker does not answer, delete the files from this page instead
+  async function clearPageSide() {
+    try {
+      for (const c of await getCaches()) {
+        for (const r of await c.keys()) {
+          try { if (new URL(r.url).pathname.includes('/offline/')) await c.delete(r); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    finishClear();
+  }
+  clearBtn.onclick = async () => {
+    if (!clearArmed) {
+      clearArmed = true;
+      clearBtn.textContent = 'Tap again to delete all saved games';
+      clearBtn.classList.add('armed');
+      clearTimer = setTimeout(disarm, 4000);
+      return;
+    }
+    clearTimeout(clearTimer);
+    clearBtn.disabled = true;
+    clearBtn.textContent = 'Clearing\u2026';
+    let sent = false;
+    try {
+      await wake();
+      probe.contentWindow.navigator.serviceWorker.controller.postMessage({ type: 'clear-saved' });
+      sent = true;
+    } catch (e) {}
+    if (sent) clearWait = setTimeout(clearPageSide, 5000); else clearPageSide();
+  };
 
-  // Look in storage ourselves too (the worker's list below is the main source)
+  // ----- Update available? (compares this tab's version with the site's current sw.js) -----
+  const swUrl = new URL('../sw.js', base).href;
+  async function checkUpdate() {
+    if (!navigator.onLine) return;
+    try {
+      const r = await fetch(swUrl + '?c=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) return;
+      const m = /const VERSION\s*=\s*'([^']+)'/.exec(await r.text());
+      if (m && m[1] !== appVersion) {
+        $('updText').textContent = 'A new version (v' + m[1] + ') is available. Close this tab and open the site again to update.';
+        $('updateBar').style.display = 'flex';
+      }
+    } catch (e) {}
+  }
+  $('updClose').onclick = () => { $('updateBar').style.display = 'none'; };
+  checkUpdate();
+  setInterval(checkUpdate, 300000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+
+  // Look in storage ourselves to see which games are already saved on this device
   (async () => {
     const list = await getCaches();
     storageState = list.length ? 'ok' : 'blocked';
     setVer(lastWorker);
     if (!list.length) return;
-    let n = 0;
     for (const g of games) {
       for (const c of list) {
         let hit = null;
         try { hit = await c.match(urlOf(g), { ignoreSearch: true }); } catch (e) {}
-        if (hit) { mark(g, 'ok'); n++; break; }
+        if (hit) { mark(g, 'ok'); break; }
       }
     }
-    if (!eta.active && !ready) {
-      setPanel('Checking for new games\u2026', n + ' of ' + games.length + ' saved on this device',
-               Math.round(n / games.length * 100), false);
-    }
+    renderShelves();
   })();
 
-  try {
-    const bc = new BroadcastChannel('games-sync');
-    bc.onmessage = ev => {
-      const d = ev.data || {};
-      if (!ready) armStall(60000);         // the worker is alive: keep waiting while it reports
-
-      if (d.type === 'game') mark(d.name, d.ok ? 'ok' : 'missing');
-
-      if (d.type === 'start') {
-        (d.saved || []).forEach(g => mark(g, 'ok'));
-        eta.active = d.total > 0;
-        eta.rem = null;
-        t0 = d.startedAt || Date.now();
-        if (d.total > 0) setPanel('Downloading games for offline use', '0 of ' + d.total + ' new games', 0, true);
-        else setPanel('Verifying saved games\u2026', d.cached + ' games already saved', 100, true);
-        renderEta();
-      }
-
-      if (d.type === 'progress') {
-        if (!t0) t0 = d.startedAt || Date.now();
-        eta.active = true;
-        const elapsed = Math.max(0.5, (Date.now() - t0) / 1000);
-        if (d.done >= 3 && d.done < d.total) {
-          const fresh = (d.total - d.done) * elapsed / d.done;
-          if (eta.rem == null) eta.rem = fresh;
-          else eta.rem = Math.max(0, eta.rem - (Date.now() - eta.at) / 1000) * 0.5 + fresh * 0.5;
-          eta.at = Date.now();
-        }
-        let sub = d.done + ' of ' + d.total + ' new games';
-        if (d.bytes) sub += ' \u00b7 ' + fmtBytes(d.bytes) + ' downloaded \u00b7 ' + fmtBytes(d.bytes / elapsed) + '/s';
-        setPanel('Downloading games for offline use', sub, Math.round(d.done / d.total * 100), true);
-        renderEta();
-      }
-
-      if (d.type === 'done') {
-        eta.active = false;
-        // The worker tells us exactly which games are saved
-        if (d.saved) {
-          const set = new Set(d.saved);
-          games.forEach(g => mark(g, set.has(g) ? 'ok' : 'missing'));
-        }
-        // Download complete: unlock the games and switch saved-files mode on (it stays on)
-        if (!autoSwitched) { autoSwitched = true; unlock(true); }
-        const msg = d.ok + ' of ' + d.total + ' games ready' + (d.failed ? ' \u00b7 ' + d.failed + ' not found' : '');
-        setPanel('Ready for offline use', msg, 100, false);
-        $('pEta').textContent = d.bytes ? fmtBytes(d.bytes) + ' downloaded' : 'Complete';
-        panel.classList.add('done');
-      }
-    };
-  } catch (e) {}
-
   updateCounts();
+  renderShelves();
+  refreshUsage();
 }
 
 const CATALOG_CSS = `
@@ -917,22 +1065,33 @@ const CATALOG_CSS = `
   .logo svg { width:22px; height:22px; fill:#fff; }
   h1 { font-size:1.25rem; margin:0; font-weight:700; letter-spacing:-.01em; }
   .tag { color:var(--muted); font-size:.82rem; margin-top:2px; }
+  .top-right { display:flex; align-items:center; gap:10px; }
   .stat { background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:7px 14px;
           font-size:.82rem; color:var(--muted); white-space:nowrap; }
   .stat b { color:var(--text); margin-left:4px; }
+  #logBtn { background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:7px 14px;
+            font-size:.82rem; font-weight:600; color:var(--text); cursor:pointer; white-space:nowrap; font-family:inherit; }
+  #logBtn:hover { border-color:var(--accent); filter:none; }
 
   .panel { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:22px; }
   .panel-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:14px; flex-wrap:wrap; }
   #pTitle { font-weight:600; font-size:.98rem; }
   #pSub { color:var(--muted); font-size:.82rem; margin-top:4px; }
-  #pEta { color:var(--text); font-size:.9rem; font-weight:600; text-align:right; }
+  .panel-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  #pEta { color:var(--muted); font-size:.78rem; }
+  #clearBtn { background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:8px;
+              padding:6px 12px; font-size:.78rem; font-weight:600; cursor:pointer; font-family:inherit; }
+  #clearBtn:hover { color:var(--text); border-color:var(--muted); }
+  #clearBtn.armed { color:#fff; background:var(--bad); border-color:var(--bad); }
+  #clearBtn:disabled { opacity:.6; cursor:wait; }
+  #updateBar { display:none; align-items:center; gap:12px; background:rgba(91,140,255,.12); border:1px solid var(--accent);
+               border-radius:12px; padding:10px 14px; margin-bottom:16px; font-size:.86rem; }
+  #updateBar span { flex:1; }
+  #updClose { background:none; border:0; color:var(--muted); font-size:1.3rem; line-height:1; cursor:pointer; padding:0 4px; }
   .bar { height:8px; background:var(--surface2); border-radius:999px; overflow:hidden; }
   #pFill { height:100%; width:0; border-radius:999px; transition:width .4s ease;
            background:linear-gradient(90deg,var(--accent),var(--accent2)); }
-  .panel.busy #pFill { background-size:200% 100%; animation:shimmer 1.6s linear infinite;
-                       background-image:linear-gradient(90deg,var(--accent),var(--accent2),var(--accent)); }
   .panel.done #pFill { background:var(--ok); }
-  @keyframes shimmer { from { background-position:0 0; } to { background-position:-200% 0; } }
 
   .toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
   .search { position:relative; flex:1 1 260px; }
@@ -958,6 +1117,18 @@ const CATALOG_CSS = `
   .up-track { height:5px; background:var(--surface2); border-radius:999px; overflow:hidden; }
   #upBar { height:100%; width:0; background:var(--accent); transition:width .25s ease; }
 
+  .shelf { margin-bottom:16px; }
+  .shelf-title { font-size:.8rem; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin-bottom:8px; }
+  .shelf-row { display:flex; gap:8px; overflow-x:auto; padding-bottom:6px; }
+  .tile { display:flex; align-items:center; gap:8px; flex:none; background:var(--surface); border:1px solid var(--border);
+          color:var(--text); border-radius:10px; padding:7px 12px 7px 8px; cursor:pointer; font-family:inherit; font-size:.85rem; font-weight:600; }
+  .tile:hover { border-color:var(--accent); }
+  .tile-dot { width:26px; height:26px; border-radius:7px; display:flex; align-items:center; justify-content:center;
+              font-size:.8rem; font-weight:700; color:#fff; }
+  .tile-ok { color:var(--ok); font-size:.75rem; }
+  .star { background:none; border:0; color:var(--muted); font-size:1.25rem; line-height:1; cursor:pointer; padding:2px 4px; flex-shrink:0; }
+  .star:hover { color:#fbbf24; }
+  .star.on { color:#fbbf24; }
   .chips { display:flex; gap:8px; margin-bottom:18px; flex-wrap:wrap; }
   .chip { background:transparent; border:1px solid var(--border); color:var(--muted); padding:6px 14px;
           border-radius:999px; font-size:.82rem; font-weight:600; cursor:pointer; font-family:inherit; }
@@ -979,12 +1150,10 @@ const CATALOG_CSS = `
   .play { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; border:0; padding:8px 18px;
           border-radius:8px; cursor:pointer; font-weight:600; font-size:.85rem; flex-shrink:0; font-family:inherit; }
   .play:hover { filter:brightness(1.12); }
-  .play:disabled { opacity:.45; cursor:not-allowed; filter:none; }
   #empty { display:none; text-align:center; color:var(--muted); padding:50px 0; }
 
   #ver { position:fixed; right:12px; bottom:10px; z-index:5; font-size:.72rem; color:var(--muted);
-         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; cursor:pointer; }
-  #ver:hover { color:var(--text); border-color:var(--accent); }
+         background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
   #changelog { display:none; position:fixed; inset:0; z-index:99995; background:rgba(5,7,12,.7);
                align-items:center; justify-content:center; padding:16px; }
   .log-card { background:var(--surface); border:1px solid var(--border); border-radius:14px; width:100%; max-width:520px;
@@ -1007,6 +1176,15 @@ const CATALOG_CSS = `
   #gameFrame { width:100%; height:100%; border:none; display:block; }
   #loader { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center;
             gap:18px; background:var(--bg); color:var(--muted); font-size:1rem; text-align:center; padding:30px; z-index:1; }
+  #dl { display:none; width:min(360px,80vw); }
+  .dl-track { height:8px; background:var(--surface2); border-radius:999px; overflow:hidden; }
+  #dlFill { height:100%; width:0; background:linear-gradient(90deg,var(--accent),var(--accent2)); transition:width .3s ease; }
+  #dl.wait #dlFill { width:35% !important; animation:slide 1.2s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left:-35%; } 100% { margin-left:100%; } }
+  #dlInfo { margin-top:8px; font-size:.8rem; color:var(--muted); }
+  #retryBtn { display:none; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; border:0;
+              padding:10px 24px; border-radius:10px; font-weight:600; font-size:.9rem; cursor:pointer; font-family:inherit; }
+  #retryBtn:hover { filter:brightness(1.12); }
   #spinner { width:34px; height:34px; border:3px solid var(--border); border-top-color:var(--accent);
              border-radius:50%; animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
@@ -1025,15 +1203,20 @@ const CATALOG_BODY = `
     <div class="topbar">
       <div class="brand">
         <div class="logo"><svg viewBox="0 0 24 24"><path d="M7 6h10a5 5 0 0 1 4.8 6.4l-1 3.5a3 3 0 0 1-5 1.2L14.4 15h-4.8l-1.4 2.1a3 3 0 0 1-5-1.2l-1-3.5A5 5 0 0 1 7 6zm.5 3v1.5H6V12h1.5v1.5H9V12h1.5v-1.5H9V9H7.5zm9 .5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm2 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg></div>
-        <div><h1>Game Library</h1><div class="tag">Saved to your device for offline play</div></div>
+        <div><h1>Game Library</h1><div class="tag">Games save to your device when you play them</div></div>
       </div>
-      <div class="stat">Available offline<b id="statSaved">0 / 0</b></div>
+      <div class="top-right">
+        <button id="logBtn" type="button">What\u2019s new</button>
+        <div class="stat">Available offline<b id="statSaved">0 / 0</b></div>
+      </div>
     </div>
+
+    <div id="updateBar"><span id="updText"></span><button id="updClose" aria-label="Dismiss">\u00d7</button></div>
 
     <div class="panel" id="panel">
       <div class="panel-top">
-        <div><div id="pTitle">Checking saved games\u2026</div><div id="pSub"></div></div>
-        <div id="pEta"></div>
+        <div><div id="pTitle">Games download when you press Play</div><div id="pSub"></div></div>
+        <div class="panel-actions"><div id="pEta"></div><button id="clearBtn" type="button">Clear saved games</button></div>
       </div>
       <div class="bar"><div id="pFill"></div></div>
     </div>
@@ -1058,10 +1241,13 @@ const CATALOG_BODY = `
       </div>
     </div>
 
+    <div id="shelves"></div>
+
     <div class="chips">
       <button class="chip active" id="chipAll">All</button>
       <button class="chip" id="chipOk">Saved</button>
       <button class="chip" id="chipNo">Not saved</button>
+      <button class="chip" id="chipFav">\u2605 Favorites</button>
     </div>
 
     <div class="game-grid" id="gameGrid"></div>
@@ -1078,7 +1264,9 @@ const CATALOG_BODY = `
   </div>
 
   <div id="gameOverlay">
-    <div id="loader"><div id="spinner"></div><div id="loaderText"></div></div>
+    <div id="loader"><div id="spinner"></div><div id="loaderText"></div>
+      <div id="dl" class="wait"><div class="dl-track"><div id="dlFill"></div></div><div id="dlInfo"></div></div>
+      <button id="retryBtn" type="button">Retry</button></div>
     <div id="backBtn"><span>&#8592;</span><span class="t">Back to Catalog</span></div>
     <iframe id="gameFrame" allow="fullscreen; autoplay; gamepad"></iframe>
   </div>
@@ -1099,16 +1287,16 @@ function launchCloak() {
     '<script>(' + bootCatalog.toString() + ')(' +
       JSON.stringify(games) + ',' + JSON.stringify(BASE) + ',' +
       JSON.stringify(CACHE_NAME) + ',' + JSON.stringify(APP_VERSION) + ',' +
-      JSON.stringify(ONLINE_ALLOWED) + ',' + JSON.stringify(CHANGELOG) + ');<\/script>' +
+      JSON.stringify(ONLINE_ALLOWED) + ',' + JSON.stringify(CHANGELOG) + ',' + JSON.stringify(POPULAR) + ');<\/script>' +
     '</body></html>'
   );
   doc.close();
 
-  // Tell the service worker to start downloading everything, then send this tab to Classroom
+  // Give the service worker the online list (nothing is downloaded now), then send this tab to Classroom
   const go = () => window.location.replace(CLASSROOM);
   if ('serviceWorker' in navigator) {
     const ready = navigator.serviceWorker.ready.then(reg => {
-      if (reg.active) reg.active.postMessage({ type: 'sync', games: games, base: BASE, online: ONLINE_ALLOWED });
+      if (reg.active) reg.active.postMessage({ type: 'online-list', online: ONLINE_ALLOWED });
     });
     Promise.race([ready, new Promise(r => setTimeout(r, 6000))]).then(go, go);
   } else {
