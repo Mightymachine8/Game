@@ -1,0 +1,1444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Geoworld | True Random Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <script src="https://maps.googleapis.com/maps/api/js?v=3.exp"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body, html { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; font-family: sans-serif; }
+        .hidden { display: none !important; }
+        .earth-bg { background-image: url('https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?auto=format&fit=crop&w=3840&q=100'); background-size: cover; background-position: center bottom; }
+        .earth-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(to bottom, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.6) 100%); backdrop-filter: blur(1px); z-index: 0; }
+        .menu-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 9999; display: flex; align-items: center; justify-content: center; }
+        .menu-box { position: relative; z-index: 10000; pointer-events: auto; background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(25px); padding: 40px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.15); text-align: center; width: 480px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); }
+        .click-btn { display: block; width: 100%; padding: 15px; margin-bottom: 15px; font-weight: bold; cursor: pointer; border-radius: 10px; border: none; transition: 0.2s; position: relative; z-index: 10001; pointer-events: auto; }
+        .click-btn:hover { transform: translateY(-2px); filter: brightness(1.1); }
+        .custom-select { width: 100%; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; padding: 12px; color: white; margin-bottom: 15px; font-weight: bold; pointer-events: auto; outline: none; appearance: none; text-align: center; cursor: pointer; transition: 0.2s; }
+        .custom-select:focus { border-color: #38bdf8; box-shadow: 0 0 10px rgba(56,189,248,0.2); }
+        .custom-select option { background: #0f172a; color: white; }
+        .clean-input { transition: all 0.3s ease; }
+        .clean-input:focus { border-color: #38bdf8 !important; box-shadow: 0 0 15px rgba(56, 189, 248, 0.4); outline: none; }
+        
+        #pano-frame { position: absolute; top: -100px; left: 0; width: 100%; height: calc(100% + 100px); border: none; z-index: 1; display: none; }
+        
+        #game-ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 100; pointer-events: none; }
+        
+        #guess-map-container { position: absolute; bottom: 40px; right: 40px; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; z-index: 60; transition: all 0.2s ease; }
+        #guess-map { height: 220px; width: 320px; border: 3px solid white; border-radius: 15px; transition: all 0.3s ease; pointer-events: auto; background: #111; box-shadow: 0 10px 30px rgba(0,0,0,0.5); cursor: crosshair; }
+        #guess-map:hover:not(.expanded-map) { height: 400px; width: 500px; }
+        
+        #guess-map-container.expanded-container { z-index: 10000 !important; }
+        #guess-map.expanded-map { position: fixed; top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); width: 80vw !important; height: 65vh !important; border: 5px solid white; z-index: 9999; border-radius: 20px; cursor: default; transition: none !important; }
+        
+        #map-dark-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); backdrop-filter: blur(5px); z-index: 55; pointer-events: auto; }
+
+        #pano-frame.nmpz { pointer-events: none; }
+        .menu-box { background: rgba(8,12,26,0.78); border-radius: 24px; padding: 34px; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+        .menu-box .title { color: #fff; font-size: 3rem; margin: 0; font-weight: 900; letter-spacing: 6px; text-shadow: 0 4px 14px rgba(0,0,0,.7); }
+        .menu-box .sub { color: #94a3b8; font-size: 13px; margin: 6px 0 24px; }
+        .panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 18px; margin-bottom: 14px; text-align: left; }
+        .panel-title { color: #cbd5e1; font-size: 11px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 12px; }
+        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+        .grid2 label { color: #94a3b8; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; }
+        .grid2 .custom-select { margin: 4px 0 0; padding: 10px; text-align: left; font-size: 13px; text-transform: none; letter-spacing: 0; }
+        .custom-select { border-radius: 10px; background: rgba(255,255,255,0.07); }
+        .click-btn { border-radius: 12px; }
+        .click-btn.primary { background: #fff; color: #0f172a; margin: 0; font-size: 14px; letter-spacing: 2px; text-transform: uppercase; }
+        .click-btn.secondary { background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff; margin-bottom: 6px; }
+        .link-btn { background: none; border: none; color: #64748b; cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-top: 6px; pointer-events: auto; }
+        .link-btn:hover { color: #fff; }
+        .hud-btn { background: rgba(8,12,26,0.85); backdrop-filter: blur(10px); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18); padding: 10px 16px; border-radius: 12px; font-weight: 700; font-size: 12px; cursor: pointer; transition: .2s; }
+        .hud-btn:hover { background: rgba(30,41,59,0.95); transform: translateY(-1px); }
+        .hud-hint { color: #fde047; border-color: rgba(234,179,8,.4); }
+        @keyframes floatUp { 0% { opacity: 1; transform: translateY(0) scale(.8); } 100% { opacity: 0; transform: translateY(-60vh) scale(1.4); } }
+        .menu-box { max-width: 95vw; box-sizing: border-box; }
+        #guess-map.tap-big:not(.expanded-map) { height: 55vh; width: min(90vw, 700px); }
+        @media (hover: none) { #guess-map:hover:not(.expanded-map):not(.tap-big) { height: 220px; width: 320px; } #guess-map-container { right: 12px; bottom: 12px; } }
+        .leaflet-container { outline: none; background: #0f172a !important; }
+        .dark-map .leaflet-layer { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%); }
+        
+        .leaflet-tooltip.player-tooltip { background-color: rgba(15, 23, 42, 0.9); color: white; border: 1px solid #3b82f6; border-radius: 6px; font-weight: bold; padding: 4px 8px; font-size: 12px; }
+        .leaflet-tooltip-top.player-tooltip:before { border-top-color: #3b82f6; }
+        .host-next-btn { display: none; position: fixed; top: 30px; right: 30px; background: #16a34a; color: white; border: 2px solid white; padding: 15px 30px; border-radius: 10px; font-weight: 900; font-size: 18px; cursor: pointer; pointer-events: auto; z-index: 10001; text-transform: uppercase; letter-spacing: 2px; box-shadow: 0 10px 20px rgba(0,0,0,0.5); }
+        .lb-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.1); color: white; font-size: 18px; }
+    </style>
+</head>
+<body>
+
+    <div id="admin-panel" class="hidden" style="position: fixed; top: 15px; left: 50%; transform: translateX(-50%); background: rgba(220, 38, 38, 0.95); padding: 10px 25px; border-radius: 12px; z-index: 100000; color: white; font-weight: bold; display: flex; gap: 15px; align-items: center; box-shadow: 0 10px 25px rgba(0,0,0,0.8); border: 1px solid #f87171; pointer-events: auto;">
+        <span style="letter-spacing: 2px; margin-right: 10px;">👑 ADMIN CONTROLS</span>
+        <button onclick="adminAction('START')" style="background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.3); padding: 6px 12px; border-radius: 6px; cursor: pointer; color: white; transition: 0.2s;">Force Start Match</button>
+        <button onclick="adminAction('NEXT')" style="background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.3); padding: 6px 12px; border-radius: 6px; cursor: pointer; color: white; transition: 0.2s;">Force Next Round</button>
+        <button onclick="adminAction('PTS')" style="background: #eab308; border: 1px solid white; padding: 6px 12px; border-radius: 6px; cursor: pointer; color: black; font-weight: 900; transition: 0.2s;">+5000 PTS</button>
+    </div>
+
+    <div id="custom-modal" class="hidden" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 30000; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(8px); pointer-events: auto;">
+        <div style="background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(255,255,255,0.2); padding: 30px; border-radius: 15px; text-align: center; width: 350px; color: white; box-shadow: 0 20px 40px rgba(0,0,0,0.8);">
+            <h3 id="modal-title" style="margin: 0 0 10px 0; font-size: 1.5rem; color: #eab308; font-weight: 900; text-transform: uppercase; letter-spacing: 1px;">Alert</h3>
+            <p id="modal-msg" style="margin: 0 0 25px 0; color: #cbd5e1; font-size: 14px; line-height: 1.5; font-weight: bold;"></p>
+            <div style="display: flex; gap: 10px; justify-content: center;">
+                <button id="modal-btn-no" class="hidden" style="flex: 1; padding: 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: white; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;">CANCEL</button>
+                <button id="modal-btn-yes" style="flex: 1; padding: 12px; background: #2563eb; border: none; color: white; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="conn-banner" class="hidden" style="position: fixed; top: 0; left: 50%; transform: translateX(-50%); background: #eab308; color: black; font-weight: 900; padding: 8px 24px; border-radius: 0 0 12px 12px; z-index: 40000;"></div>
+
+    <div id="chat-box" class="hidden" style="position: fixed; top: 100px; right: 30px; width: 260px; z-index: 20000; pointer-events: auto; background: rgba(2,6,23,0.88); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.15); border-radius: 12px; color: white; font-size: 13px;">
+        <div onclick="document.getElementById('chat-body').classList.toggle('hidden')" style="padding: 8px 12px; cursor: pointer; font-weight: bold; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #94a3b8;">💬 Chat (click to hide)</div>
+        <div id="chat-body">
+            <div id="chat-log" style="height: 140px; overflow-y: auto; padding: 0 12px 6px; word-break: break-word;"></div>
+            <div style="display: flex; justify-content: space-around; padding: 4px;">
+                <button onclick="sendChat('👍','react')" style="background:none;border:none;font-size:22px;cursor:pointer;">👍</button>
+                <button onclick="sendChat('😂','react')" style="background:none;border:none;font-size:22px;cursor:pointer;">😂</button>
+                <button onclick="sendChat('😮','react')" style="background:none;border:none;font-size:22px;cursor:pointer;">😮</button>
+                <button onclick="sendChat('🔥','react')" style="background:none;border:none;font-size:22px;cursor:pointer;">🔥</button>
+                <button onclick="sendChat('👏','react')" style="background:none;border:none;font-size:22px;cursor:pointer;">👏</button>
+            </div>
+            <input id="chat-input" maxlength="120" placeholder="Say something..." style="width: 100%; box-sizing: border-box; background: rgba(0,0,0,0.6); border: none; border-top: 1px solid rgba(255,255,255,0.15); padding: 8px 12px; color: white; outline: none; border-radius: 0 0 12px 12px;">
+        </div>
+    </div>
+
+    <div id="main-menu" class="menu-screen earth-bg">
+        <div class="earth-overlay"></div>
+        <div class="menu-box" style="width: 460px;">
+            <div style="font-size: 11px; letter-spacing: 4px; color: #7dd3fc; font-weight: 800; margin-bottom: 6px;">TRUE RANDOM EDITION</div>
+            <h1 class="title">GEOWORLD</h1>
+            <p class="sub">Drop into a random street. Work out where you are.</p>
+
+            <div class="panel">
+                <div class="panel-title">Solo practice</div>
+                <div class="grid2">
+                    <label>Map
+                        <select id="sp-region" class="custom-select">
+                            <option value="all">🌍 World</option>
+                            <option value="na">🌎 North America</option>
+                            <option value="sa">🌎 South America</option>
+                            <option value="eu">🌍 Europe</option>
+                            <option value="af">🌍 Africa</option>
+                            <option value="as">🌏 Asia</option>
+                            <option value="oc">🌏 Oceania</option>
+                        </select>
+                    </label>
+                    <label>Rounds
+                        <select id="sp-rounds" class="custom-select">
+                            <option value="5">5 rounds</option>
+                            <option value="10">10 rounds</option>
+                            <option value="15">15 rounds</option>
+                            <option value="20">20 rounds</option>
+                        </select>
+                    </label>
+                    <label>Timer
+                        <select id="sp-timer" class="custom-select">
+                            <option value="0">No limit</option>
+                            <option value="30">30 seconds</option>
+                            <option value="60" selected>60 seconds</option>
+                            <option value="90">90 seconds</option>
+                            <option value="120">120 seconds</option>
+                        </select>
+                    </label>
+                    <label>Mode
+                        <select id="sp-mode" class="custom-select">
+                            <option value="move">Moving allowed</option>
+                            <option value="nmpz">No move / pan / zoom</option>
+                        </select>
+                    </label>
+                </div>
+                <button onclick="startSinglePlayer()" class="click-btn primary">Start game</button>
+            </div>
+
+            <button onclick="showMultiplayer()" class="click-btn secondary">Multiplayer lobby <span style="opacity: .7; font-weight: 600; font-size: 11px; margin-left: 6px;">up to 35 players</span></button>
+            <button onclick="toggleFullScreen()" class="link-btn">Toggle fullscreen</button>
+        </div>
+    </div>
+
+    <div id="mp-lobby" class="menu-screen hidden earth-bg">
+        <div class="earth-overlay"></div>
+        <div class="menu-box" style="width: 500px; padding: 35px;">
+            <h2 style="color: white; font-size: 2rem; margin-bottom: 25px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase;">Multiplayer</h2>
+            
+            <div style="margin-bottom: 25px;">
+                <input id="player-name" class="clean-input" type="text" maxlength="20" placeholder="👤 Enter Your Name" style="width: 100%; background: rgba(0, 0, 0, 0.6); border: 2px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 15px; color: white; font-size: 16px; font-weight: bold; text-align: center; pointer-events: auto;">
+                <p style="color: #94a3b8; font-size: 11px; margin-top: 8px; text-transform: uppercase; letter-spacing: 1px;">* Optional if spectating in TV Mode</p>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 25px;">
+                
+                <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); padding: 20px; border-radius: 12px; position: relative;">
+                    <span style="position: absolute; top: -12px; left: 20px; background: #0f172a; padding: 0 10px; color: #34d399; font-size: 12px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; border-radius: 5px; border: 1px solid rgba(16, 185, 129, 0.4);">Join Room</span>
+                    <div style="display: flex; gap: 10px;">
+                        <input id="join-id" class="clean-input" type="text" placeholder="🔑 9-Digit Code" style="flex: 1; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 12px; color: white; pointer-events: auto; text-align: center; font-weight: bold; font-size: 16px; letter-spacing: 2px;">
+                        <button onclick="joinLobby()" class="click-btn" style="background: #10b981; color: white; width: auto; margin-bottom: 0; padding: 0 25px;">JOIN</button>
+                    </div>
+                </div>
+
+                <div style="display: flex; align-items: center; text-align: center; color: rgba(255,255,255,0.3); font-size: 12px; font-weight: bold; text-transform: uppercase;">
+                    <div style="flex: 1; border-bottom: 1px solid rgba(255,255,255,0.1);"></div>
+                    <span style="margin: 0 15px;">OR</span>
+                    <div style="flex: 1; border-bottom: 1px solid rgba(255,255,255,0.1);"></div>
+                </div>
+
+                <div style="background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); padding: 20px; border-radius: 12px; position: relative;">
+                    <span style="position: absolute; top: -12px; left: 20px; background: #0f172a; padding: 0 10px; color: #38bdf8; font-size: 12px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; border-radius: 5px; border: 1px solid rgba(56, 189, 248, 0.3);">Create Room</span>
+                    
+                    <select id="host-mode" class="custom-select" style="background: rgba(0,0,0,0.5); border-color: rgba(56, 189, 248, 0.4); color: #38bdf8;">
+                        <option value="play">🕹️ Role: Play & Guess</option>
+                        <option value="tv">📺 Role: TV Mode (Spectate)</option>
+                    </select>
+
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                        <select id="mp-region" class="custom-select" style="flex: 2; margin-bottom: 0; background: rgba(0,0,0,0.5);">
+                            <option value="all">🌍 Map: World</option>
+                            <option value="na">🌎 North America</option>
+                            <option value="sa">🌎 South America</option>
+                            <option value="eu">🌍 Europe</option>
+                            <option value="af">🌍 Africa</option>
+                            <option value="as">🌏 Asia</option>
+                            <option value="oc">🌏 Oceania</option>
+                        </select>
+                        <select id="mp-rounds" class="custom-select" style="flex: 1; margin-bottom: 0; background: rgba(0,0,0,0.5);">
+                            <option value="5">⏱️ 5 Rnds</option>
+                            <option value="10">⏱️ 10 Rnds</option>
+                            <option value="15">⏱️ 15 Rnds</option>
+                            <option value="20">⏱️ 20 Rnds</option>
+                        </select>
+                    </div>
+                    <select id="mp-timer" class="custom-select" style="margin-bottom: 15px; background: rgba(0,0,0,0.5);">
+                        <option value="0">⏳ No Time Limit</option>
+                        <option value="30">⏳ 30 Sec Limit</option>
+                        <option value="60" selected>⏳ 60 Sec Limit</option>
+                        <option value="90">⏳ 90 Sec Limit</option>
+                        <option value="120">⏳ 120 Sec Limit</option>
+                    </select>
+                    <button onclick="initHost()" class="click-btn" style="background: #0284c7; color: white; margin-bottom: 0;">HOST MATCH</button>
+                </div>
+
+            </div>
+            <button onclick="backToMenuFrom('mp-lobby')" style="margin-top: 25px; background: transparent; color: #94a3b8; border: none; cursor: pointer; text-transform: uppercase; font-size: 12px; pointer-events: auto; font-weight: bold; letter-spacing: 1px; transition: 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#94a3b8'">← Back to Menu</button>
+        </div>
+    </div>
+
+    <div id="mp-waiting-room" class="menu-screen hidden earth-bg">
+        <div class="earth-overlay"></div>
+        <div class="menu-box" style="width: 500px;">
+            <h2 style="color: white; font-size: 2rem; margin-bottom: 10px; font-weight: bold; text-transform: uppercase; letter-spacing: 2px;">Waiting Room</h2>
+            
+            <div style="background: rgba(0,0,0,0.6); padding: 20px; border-radius: 15px; margin-bottom: 20px; border: 1px solid rgba(255,255,255,0.1);">
+                <p style="color: #94a3b8; margin: 0 0 5px 0; font-size: 12px; text-transform: uppercase; font-weight: bold;">Room Code</p>
+                <h3 id="wr-code" style="color: #eab308; font-size: 3rem; margin: 0; letter-spacing: 8px; font-family: monospace; font-weight: 900;">---</h3>
+                <p id="wr-region" style="color: #3b82f6; margin-top: 5px; font-size: 14px; font-weight: bold;">🌍 Map: World</p>
+            </div>
+            
+            <div style="text-align: left; background: rgba(255,255,255,0.1); padding: 20px; border-radius: 10px; margin-bottom: 20px;">
+                <p style="color: #cbd5e1; font-weight: bold; margin: 0 0 10px 0; border-bottom: 1px solid rgba(255,255,255,0.2); padding-bottom: 5px;">Players (<span id="player-count">1</span>/35)</p>
+                <div id="player-list-ui" style="max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; color: white; font-weight: bold;"></div>
+            </div>
+
+            <button id="wr-start-btn" onclick="hostStartMultiplayerGame()" class="click-btn hidden" style="background: #16a34a; color: white;">START MATCH</button>
+            <p id="wr-wait-text" class="hidden" style="color: #eab308; font-weight: bold; margin-bottom: 15px;">Waiting for host to start...</p>
+            
+            <button onclick="quitToMenu()" style="background: transparent; color: #ef4444; border: none; cursor: pointer; text-transform: uppercase; font-size: 12px; pointer-events: auto; font-weight: bold;">Leave Room</button>
+        </div>
+    </div>
+
+    <div id="final-lb-menu" class="menu-screen hidden earth-bg">
+        <div class="earth-overlay"></div>
+        <div class="menu-box" style="width: 750px; max-width: 95vw;">
+            <h2 style="color: white; font-size: 2.5rem; margin-bottom: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px;">Final Standings</h2>
+            
+            <div id="podium-container" class="flex justify-center items-end gap-4 mb-6 mt-2 h-56 border-b border-slate-700/50 pb-2"></div>
+            <div id="final-lb-list" style="margin-bottom: 25px; max-height: 200px; overflow-y: auto; text-align: left; background: rgba(0,0,0,0.6); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2);"></div>
+            
+            <button id="play-again-btn" onclick="hostPlayAgain()" class="click-btn hidden" style="background: #16a34a; color: white; margin-bottom: 10px;">PLAY AGAIN</button>
+            <button onclick="quitToMenu(true)" class="click-btn" style="background: rgba(255,255,255,0.1); color: white; border: 1px solid rgba(255,255,255,0.3); margin-bottom: 0;">RETURN TO MENU</button>
+        </div>
+    </div>
+
+    <iframe id="pano-frame" allowfullscreen></iframe>
+
+    <div id="game-ui" class="hidden">
+        
+        <div id="map-dark-overlay"></div>
+        <button id="host-next-btn" class="host-next-btn" onclick="hostProceedToNextRound()"></button>
+
+        <div style="position: absolute; top: 0; left: 0; width: 100%; height: 110px; background: linear-gradient(to bottom, rgba(2,6,23,0.95) 0%, rgba(2,6,23,0) 100%); pointer-events: none; z-index: 50;"></div>
+
+        <div id="timer-display" class="hidden" style="position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 60; font-size: 2.5rem; color: white; font-weight: 900; background: rgba(2,6,23,0.85); border: 2px solid rgba(255,255,255,0.2); padding: 5px 30px; border-radius: 15px; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">
+            60
+        </div>
+
+        <div id="tv-leaderboard-panel" class="hidden" style="position: absolute; top: 0; left: 0; bottom: 0; width: 360px; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(15px); border-right: 2px solid rgba(255,255,255,0.15); z-index: 150; padding: 25px; display: flex; flex-direction: column; pointer-events: auto;">
+            <div class="mb-4 border-b border-slate-700 pb-3">
+                <h1 class="text-xs tracking-widest text-slate-400 font-bold uppercase">📺 SPECTATOR HUB</h1>
+                <div id="tv-round-text" class="text-2xl font-black text-yellow-400 mt-1">ROUND 1 / 5</div>
+                <button onclick="hostForceEndRound()" id="tv-force-btn" class="mt-3 w-full bg-red-600 hover:bg-red-700 text-white font-bold p-2.5 rounded text-xs tracking-wider uppercase transition">💥 Force End Round</button>
+            </div>
+            <h2 class="text-xs font-bold text-slate-400 tracking-wider uppercase mb-3">All Standings (<span id="tv-player-count">0</span>)</h2>
+            <div id="tv-live-list" class="flex-1 overflow-y-auto flex flex-col gap-2 pr-1"></div>
+        </div>
+
+        <div id="standard-hud-pane" style="position: absolute; top: 25px; left: 30px; pointer-events: none; display: flex; gap: 20px; z-index: 60;">
+            <div style="background: rgba(2,6,23,0.85); backdrop-filter: blur(10px); padding: 20px; border-radius: 15px; border: 1px solid rgba(255,255,255,0.15); color: white; min-width: 200px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+                    <h1 id="ui-title" style="font-size: 10px; letter-spacing: 3px; color: #94a3b8; text-transform: uppercase; margin: 0;">MATCH</h1>
+                    <span id="round-text" style="font-size: 10px; font-weight: bold; color: #eab308; letter-spacing: 2px; text-transform: uppercase;">Round 1 / 5</span>
+                </div>
+                <div id="score-text" style="font-size: 2rem; font-weight: 900; margin-bottom: 2px;">0 <span style="font-size: 14px; color: #64748b;">pts</span></div>
+                <div id="multiplier-display" style="font-size: 11px; font-weight: bold; color: #a855f7; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px;">Time Bonus: 1.5x</div>
+                <div id="dist-text" style="font-size: 12px; color: #cbd5e1; font-family: monospace;">Make your guess...</div>
+            </div>
+
+            <div id="mp-leaderboard" class="hidden" style="background: rgba(2,6,23,0.85); backdrop-filter: blur(10px); padding: 20px; border-radius: 15px; border: 1px solid rgba(255,255,255,0.15); color: white; min-width: 200px;">
+                <h3 style="font-size: 10px; color: #94a3b8; text-transform: uppercase; margin: 0 0 10px 0; letter-spacing: 2px;">Leaderboard (Top 5)</h3>
+                <div id="live-lb-list" style="display: flex; flex-direction: column; gap: 5px; font-size: 14px;"></div>
+            </div>
+        </div>
+
+        <div style="position: absolute; top: 25px; right: 30px; pointer-events: auto; z-index: 60;">
+            <button onclick="quitToMenu()" style="background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(10px); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); padding: 10px 20px; border-radius: 10px; font-weight: bold; cursor: pointer; text-transform: uppercase; font-size: 12px; transition: 0.2s;">Quit Match</button>
+        </div>
+
+        <div id="reroll-wrap" style="display: flex; gap: 8px; position: absolute; bottom: 40px; left: 30px; pointer-events: auto; z-index: 60;">
+            <button class="hud-btn" onclick="loadView()" title="Reload the starting view">↩ Start</button>
+            <button class="hud-btn hud-hint" onclick="showHint()" title="Reveal the country (-20% score this round)">💡 Hint</button>
+            <button id="reroll-btn" class="hud-btn hidden" onclick="rerollLocation(false)" title="Street View failed to load">🔄 New spot</button>
+        </div>
+
+        <div id="guess-map-container">
+            <button onclick="document.getElementById('guess-map').classList.toggle('tap-big')" title="Enlarge / shrink map" style="pointer-events: auto; margin-bottom: 6px; background: rgba(15,23,42,0.85); color: white; border: 1px solid rgba(255,255,255,0.3); border-radius: 8px; padding: 4px 12px; font-weight: bold; cursor: pointer;">⤢</button>
+            <div id="guess-map"></div>
+            <button onclick="handleAction()" id="action-btn" class="click-btn" style="width: 100%; margin-top: 15px; background: white; color: #000; text-transform: uppercase; letter-spacing: 2px;">
+                Lock Guess
+            </button>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        function customAlert(title, msg, callback = null) {
+            document.getElementById('modal-title').innerText = title;
+            document.getElementById('modal-msg').innerText = msg;
+            document.getElementById('modal-btn-no').classList.add('hidden');
+            let yesBtn = document.getElementById('modal-btn-yes');
+            yesBtn.innerText = "OK";
+            yesBtn.style.background = "#2563eb";
+            document.getElementById('custom-modal').classList.remove('hidden');
+            yesBtn.onclick = () => {
+                document.getElementById('custom-modal').classList.add('hidden');
+                if (callback) callback();
+            };
+        }
+
+        function customConfirm(title, msg, yesCallback) {
+            document.getElementById('modal-title').innerText = title;
+            document.getElementById('modal-msg').innerText = msg;
+            document.getElementById('modal-btn-no').classList.remove('hidden');
+            let yesBtn = document.getElementById('modal-btn-yes');
+            yesBtn.innerText = "YES, QUIT";
+            yesBtn.style.background = "#ef4444";
+            document.getElementById('custom-modal').classList.remove('hidden');
+            document.getElementById('modal-btn-no').onclick = () => {
+                document.getElementById('custom-modal').classList.add('hidden');
+            };
+            yesBtn.onclick = () => {
+                document.getElementById('custom-modal').classList.add('hidden');
+                if (yesCallback) yesCallback();
+            };
+        }
+
+        let isAdmin = false;
+        let secretCodeTracker = "";
+        
+        document.addEventListener('keydown', (e) => {
+            secretCodeTracker += e.key;
+            if (secretCodeTracker.length > 4) secretCodeTracker = secretCodeTracker.substring(secretCodeTracker.length - 4);
+            if (secretCodeTracker === "7657" && !isAdmin) {
+                isAdmin = true;
+                document.getElementById('admin-panel').classList.remove('hidden');
+                customAlert("Admin Unlocked", "You have been granted admin powers for this session.");
+            }
+        });
+
+        function adminAction(action) {
+            if (!isAdmin) return;
+            if (action === 'START') {
+                if (!isMultiplayer) return customAlert("Admin Error", "Start Match command only works in a Multiplayer Lobby.");
+                if (isHost) {
+                    if(Object.keys(playersData).length >= 1) hostStartMultiplayerGame();
+                } else if (serverConnection) {
+                    serverConnection.send({ type: 'ADMIN_START' });
+                }
+            } 
+            else if (action === 'NEXT') {
+                if (!isMultiplayer) {
+                    if (currentRound >= maxRounds) { 
+                        customAlert("Match Complete!", spSummary(), () => executeQuit());
+                    } else {
+                        currentRound++;
+                        getUniqueLocation((loc) => {
+                            actualLoc = loc;
+                            resetUIForNewRound(); loadView();
+                        });
+                    }
+                } else {
+                    if (isHost) {
+                        if (currentRound >= maxRounds) hostShowFinalLeaderboard();
+                        else hostProceedToNextRound();
+                    } else if (serverConnection) {
+                        serverConnection.send({ type: 'ADMIN_NEXT' });
+                    }
+                }
+            } 
+            else if (action === 'PTS') {
+                if (!isMultiplayer) {
+                    totalScoreLocal += 5000;
+                    document.getElementById('score-text').innerHTML = `${totalScoreLocal.toLocaleString()} <span style="font-size: 14px; color: #64748b;">pts</span>`;
+                } else {
+                    if (isHost) {
+                        if (isHostTV) return customAlert("Error", "You are spectating, so you can't give yourself points!");
+                        playersData[myId].score += 5000;
+                        updateInGameLeaderboard();
+                        broadcastState('UPDATE_SCORES', { players: playersData });
+                    } else if (serverConnection) {
+                        serverConnection.send({ type: 'ADMIN_ADD_PTS' });
+                    }
+                }
+            }
+        }
+
+        function toggleFullScreen() {
+            var doc = window.document;
+            var docEl = doc.documentElement;
+            var requestFullScreen = docEl.requestFullscreen || docEl.mozRequestFullScreen || docEl.webkitRequestFullScreen || docEl.msRequestFullscreen;
+            var cancelFullScreen = doc.exitFullscreen || doc.mozCancelFullScreen || doc.webkitExitFullscreen || doc.msExitFullscreen;
+            if(!doc.fullscreenElement && !doc.mozFullScreenElement && !doc.webkitFullscreenElement && !doc.msFullscreenElement) {
+                if (requestFullScreen) {
+                    requestFullScreen.call(docEl).catch(err => {
+                        customAlert("Fullscreen Blocked", `Fullscreen may be blocked by your browser env. Try opening the site in a new tab!`);
+                    });
+                } else {
+                    customAlert("Not Supported", "Fullscreen is not supported by your browser environment.");
+                }
+            } else {
+                if (cancelFullScreen) cancelFullScreen.call(doc);
+            }
+        }
+
+        const anchorPoints = [
+            {lat: 40.71, lng: -74.00, name: "USA"}, {lat: 34.05, lng: -118.24, name: "USA"}, {lat: 41.87, lng: -87.62, name: "USA"}, {lat: 29.76, lng: -95.36, name: "USA"}, {lat: 33.44, lng: -112.07, name: "USA"}, {lat: 39.95, lng: -75.16, name: "USA"}, {lat: 30.26, lng: -97.74, name: "USA"}, {lat: 39.73, lng: -104.99, name: "USA"}, {lat: 47.60, lng: -122.33, name: "USA"}, {lat: 25.76, lng: -80.19, name: "USA"}, {lat: 36.16, lng: -115.13, name: "USA"},
+            {lat: 43.65, lng: -79.38, name: "Canada"}, {lat: 45.50, lng: -73.56, name: "Canada"}, {lat: 49.28, lng: -123.12, name: "Canada"}, {lat: 51.04, lng: -114.07, name: "Canada"}, {lat: 53.54, lng: -113.49, name: "Canada"}, {lat: 49.89, lng: -97.13, name: "Canada"},
+            {lat: 19.43, lng: -99.13, name: "Mexico"}, {lat: 20.65, lng: -103.34, name: "Mexico"}, {lat: 25.68, lng: -100.31, name: "Mexico"}, {lat: 21.16, lng: -86.85, name: "Mexico"},
+            {lat: 4.71, lng: -74.07, name: "Colombia"}, {lat: -34.60, lng: -58.38, name: "Argentina"}, {lat: -23.55, lng: -46.63, name: "Brazil"}, {lat: -22.90, lng: -43.17, name: "Brazil"}, {lat: -15.79, lng: -47.89, name: "Brazil"}, {lat: -12.04, lng: -77.04, name: "Peru"}, {lat: -33.44, lng: -70.66, name: "Chile"}, {lat: -0.18, lng: -78.46, name: "Ecuador"}, {lat: -16.48, lng: -68.11, name: "Bolivia"}, {lat: -34.90, lng: -56.16, name: "Uruguay"},
+            {lat: 51.50, lng: -0.12, name: "UK"}, {lat: 53.48, lng: -2.24, name: "UK"}, {lat: 55.95, lng: -3.18, name: "UK"}, {lat: 53.34, lng: -6.26, name: "Ireland"}, {lat: 48.85, lng: 2.35, name: "France"}, {lat: 43.29, lng: 5.36, name: "France"}, {lat: 52.52, lng: 13.40, name: "Germany"}, {lat: 48.13, lng: 11.58, name: "Germany"}, {lat: 52.36, lng: 4.90, name: "Netherlands"}, {lat: 50.85, lng: 4.35, name: "Belgium"}, {lat: 47.37, lng: 8.54, name: "Switzerland"}, {lat: 48.20, lng: 16.37, name: "Austria"}, {lat: 41.90, lng: 12.49, name: "Italy"}, {lat: 45.46, lng: 9.19, name: "Italy"}, {lat: 40.41, lng: -3.70, name: "Spain"}, {lat: 41.38, lng: 2.17, name: "Spain"}, {lat: 38.72, lng: -9.13, name: "Portugal"}, {lat: 37.98, lng: 23.72, name: "Greece"}, {lat: 55.75, lng: 37.61, name: "Russia"}, {lat: 52.22, lng: 21.01, name: "Poland"}, {lat: 50.08, lng: 14.42, name: "Czechia"}, {lat: 47.49, lng: 19.04, name: "Hungary"}, {lat: 59.32, lng: 18.06, name: "Sweden"}, {lat: 59.91, lng: 10.75, name: "Norway"}, {lat: 60.16, lng: 24.93, name: "Finland"},
+            {lat: 35.67, lng: 139.65, name: "Japan"}, {lat: 34.69, lng: 135.50, name: "Japan"}, {lat: 37.56, lng: 126.97, name: "South Korea"}, {lat: 22.31, lng: 114.16, name: "Hong Kong"}, {lat: 25.03, lng: 121.56, name: "Taiwan"}, {lat: 14.59, lng: 120.98, name: "Philippines"}, {lat: 1.35, lng: 103.81, name: "Singapore"}, {lat: 3.13, lng: 101.68, name: "Malaysia"}, {lat: 13.75, lng: 100.50, name: "Thailand"}, {lat: -6.20, lng: 106.84, name: "Indonesia"}, {lat: 28.61, lng: 77.20, name: "India"}, {lat: 19.07, lng: 72.87, name: "India"}, {lat: 25.20, lng: 55.27, name: "UAE"}, {lat: 31.76, lng: 35.21, name: "Israel"}, {lat: 41.00, lng: 28.97, name: "Turkey"},
+            {lat: -33.86, lng: 151.20, name: "Australia"}, {lat: -37.81, lng: 144.96, name: "Australia"}, {lat: -31.95, lng: 115.86, name: "Australia"}, {lat: -36.84, lng: 174.76, name: "New Zealand"}, {lat: -41.28, lng: 174.77, name: "New Zealand"},
+            {lat: -33.92, lng: 18.42, name: "South Africa"}, {lat: -26.20, lng: 28.04, name: "South Africa"}, {lat: -1.29, lng: 36.82, name: "Kenya"}, {lat: 6.52, lng: 3.37, name: "Nigeria"}, {lat: 5.60, lng: -0.18, name: "Ghana"}, {lat: 14.71, lng: -17.46, name: "Senegal"}
+        ];
+
+        const regionMaps = {
+            'na': ['USA', 'Canada', 'Mexico'],
+            'sa': ['Colombia', 'Argentina', 'Brazil', 'Peru', 'Chile', 'Venezuela', 'Ecuador', 'Bolivia', 'Paraguay', 'Uruguay'],
+            'eu': ['UK', 'Ireland', 'France', 'Germany', 'Netherlands', 'Belgium', 'Switzerland', 'Austria', 'Italy', 'Spain', 'Portugal', 'Greece', 'Russia', 'Ukraine', 'Poland', 'Czechia', 'Hungary', 'Romania', 'Sweden', 'Norway', 'Denmark', 'Finland', 'Iceland'],
+            'as': ['Japan', 'South Korea', 'China', 'Taiwan', 'Philippines', 'Singapore', 'Malaysia', 'Thailand', 'Vietnam', 'Indonesia', 'India', 'UAE', 'Saudi Arabia', 'Israel', 'Turkey', 'Hong Kong'],
+            'oc': ['Australia', 'New Zealand'],
+            'af': ['Egypt', 'South Africa', 'Kenya', 'Nigeria', 'Ghana', 'Senegal', 'Morocco', 'Tunisia', 'Algeria']
+        };
+
+        // Hand-picked spots that definitely have official Street View. Only used if the Street View
+        // lookup API is unavailable or keeps failing, so the game never lands on "Street View not found".
+        const verifiedSpots = [
+            {lat: 40.7580, lng: -73.9855, name: "USA"}, {lat: 34.1016, lng: -118.3267, name: "USA"}, {lat: 41.8826, lng: -87.6226, name: "USA"}, {lat: 47.6097, lng: -122.3425, name: "USA"}, {lat: 36.1147, lng: -115.1728, name: "USA"},
+            {lat: 43.6426, lng: -79.3871, name: "Canada"}, {lat: 49.2827, lng: -123.1207, name: "Canada"}, {lat: 19.4326, lng: -99.1332, name: "Mexico"},
+            {lat: -22.9711, lng: -43.1822, name: "Brazil"}, {lat: -34.6081, lng: -58.3702, name: "Argentina"}, {lat: -33.4378, lng: -70.6506, name: "Chile"}, {lat: -12.1219, lng: -77.0297, name: "Peru"}, {lat: 4.5981, lng: -74.0760, name: "Colombia"},
+            {lat: 51.5080, lng: -0.1281, name: "UK"}, {lat: 55.9496, lng: -3.1909, name: "UK"}, {lat: 53.3498, lng: -6.2603, name: "Ireland"}, {lat: 48.8584, lng: 2.2945, name: "France"}, {lat: 52.5163, lng: 13.3777, name: "Germany"},
+            {lat: 41.8902, lng: 12.4922, name: "Italy"}, {lat: 40.4200, lng: -3.7050, name: "Spain"}, {lat: 52.3731, lng: 4.8926, name: "Netherlands"}, {lat: 38.7078, lng: -9.1366, name: "Portugal"}, {lat: 37.9755, lng: 23.7348, name: "Greece"},
+            {lat: 52.2497, lng: 21.0122, name: "Poland"}, {lat: 50.0875, lng: 14.4213, name: "Czechia"}, {lat: 59.3251, lng: 18.0711, name: "Sweden"}, {lat: 59.9128, lng: 10.7387, name: "Norway"}, {lat: 60.1699, lng: 24.9384, name: "Finland"},
+            {lat: 47.3769, lng: 8.5391, name: "Switzerland"}, {lat: 48.2086, lng: 16.3731, name: "Austria"}, {lat: 50.8467, lng: 4.3525, name: "Belgium"}, {lat: 47.4979, lng: 19.0402, name: "Hungary"}, {lat: 55.7539, lng: 37.6208, name: "Russia"},
+            {lat: 35.6595, lng: 139.7005, name: "Japan"}, {lat: 34.6687, lng: 135.5013, name: "Japan"}, {lat: 37.5665, lng: 126.9780, name: "South Korea"}, {lat: 25.0330, lng: 121.5654, name: "Taiwan"}, {lat: 22.2988, lng: 114.1722, name: "Hong Kong"},
+            {lat: 1.2838, lng: 103.8591, name: "Singapore"}, {lat: 3.1579, lng: 101.7116, name: "Malaysia"}, {lat: 13.7563, lng: 100.5018, name: "Thailand"}, {lat: -6.1751, lng: 106.8272, name: "Indonesia"}, {lat: 28.6129, lng: 77.2295, name: "India"},
+            {lat: 18.9220, lng: 72.8347, name: "India"}, {lat: 25.1972, lng: 55.2744, name: "UAE"}, {lat: 41.0370, lng: 28.9850, name: "Turkey"}, {lat: 31.7767, lng: 35.2345, name: "Israel"}, {lat: 14.5995, lng: 120.9842, name: "Philippines"},
+            {lat: -33.8568, lng: 151.2153, name: "Australia"}, {lat: -37.8180, lng: 144.9691, name: "Australia"}, {lat: -31.9505, lng: 115.8605, name: "Australia"}, {lat: -36.8485, lng: 174.7633, name: "New Zealand"},
+            {lat: -33.9036, lng: 18.4206, name: "South Africa"}, {lat: -26.2041, lng: 28.0473, name: "South Africa"}, {lat: -1.2864, lng: 36.8172, name: "Kenya"}, {lat: 14.6928, lng: -17.4467, name: "Senegal"}
+        ];
+
+        const usedPanos = new Set();
+        const usedSpots = new Set();
+        let svService = null;
+        let svErrorCount = 0;
+        let svBroken = false;
+
+        function getRegionAnchors(list) {
+            if (currentRegionKey === 'all') return list;
+            const countries = regionMaps[currentRegionKey] || [];
+            const filtered = list.filter(loc => countries.includes(loc.name));
+            return filtered.length ? filtered : list;
+        }
+
+        function setFindingUI(on) {
+            const btn = document.getElementById('action-btn');
+            if (!btn || (isHost && isHostTV)) return;
+            if (on) {
+                btn.innerText = "FINDING STREET VIEW...";
+                btn.style.background = "#eab308"; btn.style.color = "black"; btn.disabled = true;
+            } else {
+                btn.disabled = false; btn.innerText = "LOCK GUESS";
+                btn.style.background = "white"; btn.style.color = "black";
+            }
+        }
+
+        function pickVerifiedSpot() {
+            let pool = getRegionAnchors(verifiedSpots);
+            let fresh = pool.filter(l => !usedSpots.has(l.lat + ',' + l.lng));
+            if (fresh.length === 0) { pool.forEach(l => usedSpots.delete(l.lat + ',' + l.lng)); fresh = pool; }
+            const pick = fresh[Math.floor(Math.random() * fresh.length)];
+            usedSpots.add(pick.lat + ',' + pick.lng);
+            return { lat: pick.lat, lng: pick.lng, name: "Verified Spot", country: pick.name };
+        }
+
+        function getUniqueLocation(callback, attempts = 0, token = null) {
+            if (token === null) token = ++locToken;
+            if (token !== locToken) return;            // a newer search (or a quit) cancelled this one
+            if (attempts === 0) setFindingUI(true);
+
+            let finished = false;
+            const finish = (loc) => {
+                if (finished || token !== locToken) return;
+                finished = true;
+                setFindingUI(false);
+                callback(loc);
+            };
+
+            if (svBroken || typeof google === 'undefined' || !google.maps || !google.maps.StreetViewService) {
+                return finish(pickVerifiedSpot());
+            }
+
+            if (attempts >= 10) return finish(pickVerifiedSpot());
+
+            const anchors = getRegionAnchors(anchorPoints);
+            const base = anchors[Math.floor(Math.random() * anchors.length)];
+            const range = attempts > 5 ? 0.15 : 1.0;
+            const lat = base.lat + (Math.random() - 0.5) * range;
+            const lng = base.lng + (Math.random() - 0.5) * range;
+
+            // If the API never answers (blocked key, offline...) don't hang forever.
+            const watchdog = setTimeout(() => {
+                if (finished || token !== locToken) return;
+                svErrorCount++;
+                if (svErrorCount >= 2) svBroken = true;
+                getUniqueLocation(callback, attempts + 1, token);
+            }, 6000);
+            let answered = false;
+
+            try {
+                if (!svService) svService = new google.maps.StreetViewService();
+                svService.getPanorama({
+                    location: { lat: lat, lng: lng },
+                    radius: 25000,
+                    preference: google.maps.StreetViewPreference ? google.maps.StreetViewPreference.NEAREST : undefined,
+                    source: google.maps.StreetViewSource ? google.maps.StreetViewSource.OUTDOOR : undefined   // official Google coverage only
+                }, function(data, status) {
+                    if (answered) return; answered = true;
+                    clearTimeout(watchdog);
+                    if (finished || token !== locToken) return;
+                    if (status === 'OK' && data && data.location && data.location.latLng) {
+                        const panoId = data.location.pano;
+                        if (panoId && usedPanos.has(panoId)) return getUniqueLocation(callback, attempts + 1, token);
+                        if (panoId) usedPanos.add(panoId);
+                        svErrorCount = 0;
+                        finish({ lat: data.location.latLng.lat(), lng: data.location.latLng.lng(), name: "Random Road", country: base.name });
+                    } else if (status === 'ZERO_RESULTS') {
+                        setTimeout(() => getUniqueLocation(callback, attempts + 1, token), 80);
+                    } else {
+                        // REQUEST_DENIED / UNKNOWN_ERROR / OVER_QUERY_LIMIT: the API itself is the problem
+                        svErrorCount++;
+                        if (svErrorCount >= 3) svBroken = true;
+                        setTimeout(() => getUniqueLocation(callback, attempts + 1, token), 250);
+                    }
+                });
+            } catch (e) {
+                clearTimeout(watchdog);
+                svBroken = true;
+                finish(pickVerifiedSpot());
+            }
+        }
+
+        let currentRegionKey = 'all';
+        let map, myMarker, actualCircle;
+        let resultMarkers = [], resultLines = [];
+        let isDone = false, isMultiplayer = false, isHost = false, isHostTV = false;
+        let peer, myId = "", myName = "";
+        let currentRound = 1, maxRounds = 5, actualLoc = null, maxTimer = 60;
+        let totalScoreLocal = 0;
+        let roundTimer, timeLeft = 60, roundStartTime = 0;
+        let guestConnections = {}; 
+        let playersData = {}; 
+        let serverConnection = null;
+        let viewFailed = false, rerollsThisRound = 0;
+        let guestDataHandler = null, joinCode = '', noRejoin = false, rejoining = false, hintUsed = false, hostTokens = {};
+        const rejoinToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        let viewRetries = 0, viewWatchdog = null, spResults = [];
+        let roundResolved = false, gameInProgress = false, roundLoading = false, locToken = 0;
+        function esc(v) { return String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); } 
+
+        function getRegionName(val) {
+            const el = document.querySelector(`select option[value="${val}"]`);
+            return el ? el.innerText : "🌍 Map: World";
+        }
+
+        function hideAllMenus() { document.querySelectorAll('.menu-screen').forEach(m => m.classList.add('hidden')); }
+        function showMultiplayer() { hideAllMenus(); document.getElementById('mp-lobby').classList.remove('hidden'); }
+        function backToMenuFrom(id) { document.getElementById(id).classList.add('hidden'); document.getElementById('main-menu').classList.remove('hidden'); }
+
+        function startSinglePlayer() {
+            isMultiplayer = false;
+            maxRounds = parseInt(document.getElementById('sp-rounds').value);
+            maxTimer = parseInt(document.getElementById('sp-timer').value);
+            currentRegionKey = document.getElementById('sp-region').value;
+            document.getElementById('mp-leaderboard').classList.add('hidden');
+            hideAllMenus();
+            totalScoreLocal = 0; currentRound = 1; viewRetries = 0; spResults = [];
+            document.getElementById('pano-frame').classList.toggle('nmpz', document.getElementById('sp-mode').value === 'nmpz');
+            try { const sv = {}; ['sp-region','sp-rounds','sp-timer','sp-mode'].forEach(id => sv[id] = document.getElementById(id).value); localStorage.setItem('geoworld_sp', JSON.stringify(sv)); } catch (e) {}
+            document.getElementById('ui-title').innerText = "LOCAL MATCH";
+            document.getElementById('game-ui').classList.remove('hidden');
+            document.getElementById('pano-frame').style.display = 'block';
+            getUniqueLocation((loc) => {
+                actualLoc = loc;
+                resetUIForNewRound(); loadView(); initMapOnly();
+                setTimeout(() => { if (map) map.invalidateSize(); }, 200);
+            });
+        }
+
+        function updateWaitingRoomUI() {
+            if (isMultiplayer) document.getElementById('chat-box').classList.remove('hidden');
+            const list = document.getElementById('player-list-ui');
+            list.innerHTML = "";
+            let count = 0;
+            for (let id in playersData) {
+                count++;
+                let p = playersData[id];
+                let isMe = id === myId;
+                let isH = (id === 'host' && isHost) || (p.name.includes("(Host)"));
+                let roleIcon = p.isTV ? '📺' : (isH ? '👑' : '👤');
+                let kickBtn = (isHost && !isMe) ? `<button data-id="${esc(id)}" onclick="kickPlayer(this.dataset.id)" style="background:none; border:none; color:#ef4444; cursor:pointer;" title="Kick Player">❌</button>` : "";
+                list.innerHTML += `<div style="font-size: 16px; display: flex; justify-content: space-between; padding: 2px 0;">
+                    <span>${roleIcon} <span style="color:${isMe ? '#eab308' : 'white'}">${esc(p.name)}</span></span>
+                    ${kickBtn}
+                </div>`;
+            }
+            document.getElementById('player-count').innerText = count;
+            if (isHost) {
+                document.getElementById('wr-start-btn').disabled = count < 2;
+                document.getElementById('wr-start-btn').style.background = count < 2 ? "#475569" : "#16a34a";
+                document.getElementById('wr-start-btn').innerText = count < 2 ? "WAITING FOR PLAYERS..." : "START MATCH";
+            }
+        }
+
+        function initHost() {
+            isHostTV = (document.getElementById('host-mode').value === 'tv');
+            let nameInput = document.getElementById('player-name').value.trim();
+            
+            if (!nameInput) {
+                if (isHostTV) {
+                    nameInput = "TV Spectator";
+                } else {
+                    return customAlert("Missing Name", "Please enter a Player Name before hosting!");
+                }
+            }
+
+            isMultiplayer = true; isHost = true; myId = 'host';
+            myName = nameInput;
+            
+            let displayName = isHostTV ? myName : myName + " (Host)";
+            playersData = { [myId]: { name: displayName, score: 0, guess: null, isTV: isHostTV } };
+            currentRegionKey = document.getElementById('mp-region').value;
+            
+            try {
+                let code = Math.floor(100000000 + Math.random() * 900000000).toString();
+                peer = new Peer(code);
+                peer.on('error', err => { if (err.type === 'unavailable-id') { try { peer.destroy(); } catch (e) {} initHost(); } else customAlert('Network Error', err.message || 'Connection problem.'); });
+                peer.on('open', id => {
+                    hideAllMenus();
+                    document.getElementById('mp-waiting-room').classList.remove('hidden');
+                    document.getElementById('wr-code').innerText = id;
+                    document.getElementById('wr-region').innerText = getRegionName(currentRegionKey);
+                    document.getElementById('wr-start-btn').classList.remove('hidden');
+                    updateWaitingRoomUI();
+                });
+                peer.on('connection', conn => {
+                    const rejectConn = (msg) => { const go = () => { conn.send({ type: 'REJECT', msg }); setTimeout(() => conn.close(), 500); }; if (conn.open) go(); else conn.on('open', go); };
+                                        if (!gameInProgress && Object.keys(playersData).length >= 35) return rejectConn('Room is full (35 max).');
+                    guestConnections[conn.peer] = conn;
+                    
+                    conn.on('data', data => {
+                        if (data.type === 'JOIN') {
+                            const tok = typeof data.token === 'string' ? data.token.slice(0, 40) : '';
+                            const oldId = tok && Object.keys(playersData).find(k => hostTokens[k] === tok && playersData[k].disconnected);
+                            if (oldId) {                                   // a dropped player is coming back: restore their slot + score
+                                playersData[conn.peer] = playersData[oldId]; playersData[conn.peer].disconnected = false;
+                                hostTokens[conn.peer] = tok;
+                                delete playersData[oldId]; delete hostTokens[oldId]; delete guestConnections[oldId];
+                                conn.send({ type: 'RESYNC', loc: actualLoc, round: currentRound, maxRounds: maxRounds, timer: maxTimer, players: playersData,
+                                            inGame: gameInProgress, resolved: roundResolved, elapsed: (Date.now() - roundStartTime) / 1000, myGuessed: playersData[conn.peer].guess !== null });
+                                broadcastState('UPDATE_SCORES', { players: playersData }); updateInGameLeaderboard(); updateWaitingRoomUI();
+                                return;
+                            }
+                            if (gameInProgress) { conn.send({ type: 'REJECT', msg: 'This match has already started.' }); setTimeout(() => conn.close(), 500); return; }
+                            let requestedName = String(data.name || '').trim().slice(0, 20);
+                            if (!requestedName) { conn.close(); return; }
+                            let nameExists = false;
+                            for (let pid in playersData) {
+                                let existingName = playersData[pid].name.toLowerCase();
+                                if (existingName === requestedName.toLowerCase() || existingName === requestedName.toLowerCase() + " (host)") {
+                                    nameExists = true; break;
+                                }
+                            }
+                            if (nameExists) {
+                                conn.send({ type: 'REJECT', msg: `The name "${requestedName}" is already taken in this room! Please choose another.` });
+                                setTimeout(() => conn.close(), 500);
+                                return;
+                            }
+
+                            playersData[conn.peer] = { name: requestedName, score: 0, guess: null, isTV: false };
+                            hostTokens[conn.peer] = tok;
+                            broadcastState('LOBBY_UPDATE', { players: playersData });
+                            updateWaitingRoomUI();
+                        }
+                        else if (data.type === 'SUBMIT_GUESS') {
+                            const pd = playersData[conn.peer];
+                            if (!pd || pd.isTV || roundResolved || pd.guess !== null) return;
+                            const g = data.guess || {};
+                            if (g.timeout) pd.guess = { timeout: true, elapsed: maxTimer || 60 };
+                            else if (Number.isFinite(g.lat) && Number.isFinite(g.lng)) pd.guess = { lat: Math.max(-90, Math.min(90, g.lat)), lng: ((g.lng + 540) % 360) - 180, elapsed: Math.max(0, Number(g.elapsed) || 0), hint: !!g.hint };
+                            else return;
+                            checkAllGuessed();
+                        }
+                        else if (data.type === 'CHAT') handleChat(conn.peer, data);
+                        else if (data.type === 'REROLL_REQUEST') { if (gameInProgress && !roundResolved && rerollsThisRound < 1 && (Date.now() - roundStartTime) < 20000) { rerollsThisRound++; rerollLocation(true); } }
+                        else if (data.type === 'ADMIN_START') {
+                            if (Object.keys(playersData).length >= 1) hostStartMultiplayerGame();
+                        }
+                        else if (data.type === 'ADMIN_NEXT') {
+                            if (currentRound >= maxRounds) hostShowFinalLeaderboard();
+                            else hostProceedToNextRound();
+                        }
+                        else if (data.type === 'ADMIN_ADD_PTS') {
+                            if (playersData[conn.peer] && !playersData[conn.peer].isTV) {
+                                playersData[conn.peer].score += 5000;
+                                updateInGameLeaderboard();
+                                broadcastState('UPDATE_SCORES', { players: playersData });
+                            }
+                        }
+                    });
+                    conn.on('close', () => {
+                        delete guestConnections[conn.peer];
+                        if (gameInProgress && playersData[conn.peer]) playersData[conn.peer].disconnected = true;   // keep slot for rejoin
+                        else { delete playersData[conn.peer]; delete hostTokens[conn.peer]; }
+                        if (gameInProgress) { updateInGameLeaderboard(); checkAllGuessed(); }
+                        broadcastState('LOBBY_UPDATE', { players: playersData });
+                        updateWaitingRoomUI();
+                    });
+                });
+            } catch (e) { customAlert("Error", "Network host initialization error."); }
+        }
+
+        function kickPlayer(id) {
+            if (guestConnections[id]) {
+                guestConnections[id].send({ type: 'KICKED' });
+                setTimeout(() => {
+                    guestConnections[id].close(); delete guestConnections[id]; delete playersData[id];
+                    broadcastState('LOBBY_UPDATE', { players: playersData }); updateWaitingRoomUI();
+                }, 500);
+            }
+        }
+
+        function hostStartMultiplayerGame() {
+            if (roundLoading || gameInProgress) return;
+            rerollsThisRound = 0;
+            roundLoading = true;
+            currentRound = 1;
+            maxRounds = parseInt(document.getElementById('mp-rounds').value);
+            maxTimer = parseInt(document.getElementById('mp-timer').value);
+            getUniqueLocation((loc) => {
+                roundLoading = false;
+                actualLoc = loc;
+                for (let id in playersData) { playersData[id].guess = null; playersData[id].score = 0; }
+                broadcastState('START_ROUND', { loc: actualLoc, round: currentRound, maxRounds: maxRounds, timer: maxTimer, players: playersData });
+                transitionToGameMP();
+            });
+        }
+
+        function hostProceedToNextRound() {
+            if (roundLoading) return;
+            roundLoading = true;
+            document.getElementById('host-next-btn').style.display = 'none';
+            viewRetries = 0; rerollsThisRound = 0;
+            currentRound++;
+            getUniqueLocation((loc) => {
+                roundLoading = false;
+                actualLoc = loc;
+                for (let id in playersData) playersData[id].guess = null;
+                broadcastState('START_ROUND', { loc: actualLoc, round: currentRound, maxRounds: maxRounds, timer: maxTimer, players: playersData });
+                transitionToGameMP();
+            });
+        }
+
+        // "Street View isn't loading" escape hatch: swap the current round's location without losing the round
+        function rerollLocation(auto) {
+            if (!auto && !viewFailed) return;          // manual re-roll only works once the view has really failed
+            if (roundLoading) return;
+            if (!isMultiplayer) {
+                if (isDone) return;
+                roundLoading = true;
+                getUniqueLocation((loc) => { roundLoading = false; actualLoc = loc; resetUIForNewRound(); loadView(); });
+            } else if (isHost) {
+                if (roundResolved || !gameInProgress) return;
+                roundLoading = true;
+                getUniqueLocation((loc) => {
+                    roundLoading = false;
+                    actualLoc = loc;
+                    for (let id in playersData) playersData[id].guess = null;
+                    broadcastState('START_ROUND', { loc: actualLoc, round: currentRound, maxRounds: maxRounds, timer: maxTimer, players: playersData });
+                    transitionToGameMP();
+                });
+            } else if (serverConnection && serverConnection.open) {
+                serverConnection.send({ type: 'REROLL_REQUEST' });
+            }
+        }
+
+        function hostShowFinalLeaderboard() {
+            broadcastState('SHOW_FINAL_LB', { players: playersData });
+            showFinalLeaderboardMP(playersData);
+        }
+
+        function hostPlayAgain() {
+            for (let id in playersData) if (playersData[id].disconnected) { delete playersData[id]; delete hostTokens[id]; }
+            for (let id in playersData) { playersData[id].score = 0; playersData[id].guess = null; }
+            broadcastState('PLAY_AGAIN', { players: playersData });
+            returnToWaitingRoom();
+        }
+
+        function returnToWaitingRoom() {
+            gameInProgress = false;
+            hideAllMenus();
+            document.getElementById('game-ui').classList.add('hidden');
+            document.getElementById('tv-leaderboard-panel').classList.add('hidden');
+            document.getElementById('pano-frame').style.display = 'none';
+            document.getElementById('map-dark-overlay').style.display = 'none';
+            document.getElementById('guess-map').classList.remove('expanded-map');
+            document.getElementById('mp-waiting-room').classList.remove('hidden');
+            updateWaitingRoomUI();
+        }
+
+        function broadcastState(type, payload) { for (let id in guestConnections) guestConnections[id].send({ type, ...payload }); }
+
+        function checkAllGuessed() {
+            if (roundResolved || !gameInProgress) return;
+            let allGuessed = true;
+            for (let id in playersData) { 
+                if (!playersData[id].isTV && !playersData[id].disconnected && playersData[id].guess === null) allGuessed = false; 
+            }
+            if (allGuessed) {
+                roundResolved = true;
+                for (let id in playersData) if (!playersData[id].isTV && playersData[id].guess === null) playersData[id].guess = { timeout: true, elapsed: maxTimer || 60 };
+                for (let id in playersData) {
+                    if (playersData[id].isTV) continue;
+                    let g = playersData[id].guess;
+                    if (g.timeout) {
+                        playersData[id].guess.dist = 'N/A';
+                        playersData[id].guess.roundScore = 0;
+                        playersData[id].guess.mult = '1.0';
+                    } else {
+                        let dist = (L.latLng(g.lat, g.lng).distanceTo(L.latLng(actualLoc.lat, actualLoc.lng)) / 1000).toFixed(1);
+                        let baseScore = Math.max(0, Math.round(5000 * Math.exp(-dist / 2000)));
+                        let mult = Math.max(1.0, 1.5 - Math.floor(g.elapsed / 10) * 0.1);
+                        let roundScore = Math.round(baseScore * mult * (g.hint ? 0.8 : 1));
+                        playersData[id].score += roundScore;
+                        playersData[id].guess.dist = dist;
+                        playersData[id].guess.roundScore = roundScore;
+                        playersData[id].guess.mult = mult.toFixed(1);
+                    }
+                }
+                broadcastState('SHOW_RESULTS', { actual: actualLoc, players: playersData });
+                triggerGrandReveal(actualLoc, playersData);
+            }
+        }
+
+        function hostForceEndRound() {
+            if (roundResolved || !gameInProgress) return;
+            if (!isHost) return;
+            for (let id in playersData) {
+                if (!playersData[id].isTV && playersData[id].guess === null) {
+                    playersData[id].guess = { timeout: true, elapsed: maxTimer || 60 };
+                }
+            }
+            broadcastState('FORCE_END', {});
+            checkAllGuessed();
+        }
+
+        function joinLobby() {
+            const nameInput = document.getElementById('player-name').value.trim();
+            if (!nameInput) return customAlert("Missing Name", "Please enter a Player Name before joining!");
+            const code = document.getElementById('join-id').value.trim();
+            joinCode = code; noRejoin = false;
+            if(!code) return customAlert("Missing Code", "Please enter a 9-digit room code.");
+            
+            isMultiplayer = true; isHost = false; myName = nameInput; isHostTV = false;
+            peer = new Peer();
+            peer.on('error', (err) => {
+                if (err.type === 'peer-unavailable') customAlert("Room Not Found", "The code is incorrect or host left.", () => executeQuit());
+                else customAlert("Network Error", err.message, () => executeQuit());
+            });
+
+            peer.on('open', id => {
+                myId = id; hideAllMenus();
+                document.getElementById('mp-waiting-room').classList.remove('hidden');
+                document.getElementById('wr-code').innerText = code;
+                document.getElementById('wr-wait-text').classList.remove('hidden');
+                document.getElementById('wr-wait-text').innerText = "Connecting...";
+                serverConnection = peer.connect(code);
+
+                let connectionTimeout = setTimeout(() => {
+                    if (!serverConnection || !serverConnection.open) customAlert("Timeout", "Connection timed out.", () => executeQuit());
+                }, 15000); 
+
+                serverConnection.on('open', () => { 
+                    clearTimeout(connectionTimeout); 
+                    serverConnection.send({ type: 'JOIN', name: myName, token: rejoinToken }); 
+                    document.getElementById('wr-wait-text').innerText = "Waiting for Host to start...";
+                });
+
+                guestDataHandler = data => {
+                    if (data.type === 'REJECT') { noRejoin = true; customAlert("Rejected", data.msg, () => executeQuit()); }
+                    else if (data.type === 'KICKED') { noRejoin = true; customAlert("Kicked", "You were kicked from the lobby.", () => executeQuit()); }
+                    else if (data.type === 'LOBBY_UPDATE') { playersData = data.players; updateWaitingRoomUI(); }
+                    else if (data.type === 'UPDATE_SCORES') { playersData = data.players; updateInGameLeaderboard(); }
+                    else if (data.type === 'START_ROUND') { 
+                        actualLoc = data.loc; currentRound = data.round; maxRounds = data.maxRounds; 
+                        maxTimer = data.timer; playersData = data.players;
+                        transitionToGameMP(); 
+                    }
+                    else if (data.type === 'FORCE_END') {
+                        isDone = true; clearInterval(roundTimer);
+                        let btn = document.getElementById('action-btn');
+                        if (btn) { btn.innerText = "TIME UP!"; btn.style.background = '#ef4444'; btn.style.color = 'white'; btn.disabled = true; }
+                    }
+                    else if (data.type === 'SHOW_RESULTS') { triggerGrandReveal(data.actual, data.players); }
+                    else if (data.type === 'SHOW_FINAL_LB') { showFinalLeaderboardMP(data.players); }
+                    else if (data.type === 'CHAT_MSG') { showChat(data); }
+                    else if (data.type === 'RESYNC') {
+                        actualLoc = data.loc; currentRound = data.round; maxRounds = data.maxRounds; maxTimer = data.timer; playersData = data.players;
+                        if (!data.inGame) {
+                            hideAllMenus(); document.getElementById('mp-waiting-room').classList.remove('hidden'); updateWaitingRoomUI();
+                            document.getElementById('wr-wait-text').classList.remove('hidden'); document.getElementById('wr-wait-text').innerText = "Waiting for Host to start...";
+                        } else {
+                            transitionToGameMP();
+                            if (data.resolved) triggerGrandReveal(actualLoc, playersData);
+                            else {
+                                roundStartTime = Date.now() - data.elapsed * 1000;
+                                if (maxTimer > 0) { timeLeft = Math.max(1, maxTimer - Math.floor(data.elapsed)); document.getElementById('timer-display').innerText = timeLeft; }
+                                if (data.myGuessed) {
+                                    isDone = true; clearInterval(roundTimer); document.getElementById('timer-display').classList.add('hidden');
+                                    const b = document.getElementById('action-btn'); b.innerText = "WAITING FOR OTHERS..."; b.style.background = '#eab308'; b.style.color = 'black';
+                                }
+                            }
+                        }
+                    }
+                    else if (data.type === 'PLAY_AGAIN') { playersData = data.players; returnToWaitingRoom(); }
+                };
+                wireGuestConn(serverConnection);
+            });
+        }
+
+        function transitionToGameMP() {
+            gameInProgress = true;
+            document.getElementById('pano-frame').classList.remove('nmpz');
+            hideAllMenus();
+            document.getElementById('ui-title').innerText = "VS MATCH";
+            document.getElementById('mp-leaderboard').classList.remove('hidden');
+            resetUIForNewRound();
+            document.getElementById('game-ui').classList.remove('hidden');
+            document.getElementById('pano-frame').style.display = 'block';
+            loadView(); initMapOnly(); updateInGameLeaderboard();
+            setTimeout(() => { if (map) map.invalidateSize(); }, 200);
+        }
+
+        function spSummary() {
+            const key = `geoworld_best_${currentRegionKey}_${maxRounds}`;
+            let best = 0; try { best = parseInt(localStorage.getItem(key) || '0'); } catch (e) {}
+            const isNew = totalScoreLocal > best;
+            if (isNew) { try { localStorage.setItem(key, totalScoreLocal); } catch (e) {} }
+            return `Final Score: ${totalScoreLocal.toLocaleString()} pts ` + (isNew ? '🏆 NEW BEST!' : `(best: ${best.toLocaleString()})`) + '\n\n' +
+                spResults.map((r, i) => `Round ${i + 1}: ` + (r.dist == null ? 'time up' : Number(r.dist).toLocaleString() + ' km') + ` · +${r.pts}`).join('\n');
+        }
+
+        function loadView() {
+            const frame = document.getElementById('pano-frame');
+            const loc = actualLoc;
+            let loaded = false;
+            clearTimeout(viewWatchdog);
+            const fail = () => {
+                if (loc !== actualLoc) return;               // round already changed
+                if (viewRetries >= 4) { document.getElementById('dist-text').innerText = "Street View unavailable here - use the New spot button"; viewFailed = true; document.getElementById('reroll-btn').classList.remove('hidden'); return; }
+                viewRetries++;
+                document.getElementById('dist-text').innerText = "No Street View here - finding another spot...";
+                rerollLocation(true);
+            };
+            frame.onload = () => { loaded = true; clearTimeout(viewWatchdog); };
+            frame.src = `https://maps.google.com/maps?q=&layer=c&cbll=${loc.lat},${loc.lng}&cbp=11,0,0,0,0&output=svembed`;
+            // 1) the frame never finishes loading
+            viewWatchdog = setTimeout(() => { if (!loaded) fail(); }, 12000);
+            // 2) the exact spot has no official coverage (solo player / host only, so guests don't all re-roll at once)
+            if ((!isMultiplayer || isHost) && !svBroken && window.google && google.maps && google.maps.StreetViewService) {
+                try {
+                    svService = svService || new google.maps.StreetViewService();
+                    svService.getPanorama({ location: { lat: loc.lat, lng: loc.lng }, radius: 100, source: google.maps.StreetViewSource.OUTDOOR }, (d, st) => {
+                        if (st === 'ZERO_RESULTS' && loc === actualLoc) { clearTimeout(viewWatchdog); fail(); }
+                    });
+                } catch (e) {}
+            }
+        }
+
+        function initMapOnly() {
+            if (map) return;
+            const WORLD = L.latLngBounds([[-85, -180], [85, 180]]);
+            map = L.map('guess-map', {
+                center: [20, 0],
+                zoom: 2,
+                minZoom: 1,
+                attributionControl: false,
+                zoomControl: false,
+                maxBounds: WORLD,
+                maxBoundsViscosity: 1.0,
+                worldCopyJump: false
+            });
+
+            L.tileLayer('https://mt1.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}', {
+                maxZoom: 19,
+                minZoom: 0,
+                noWrap: true,
+                bounds: WORLD
+            }).addTo(map);
+
+            // Never let the player zoom out far enough to see a second copy of the world / grey space.
+            const fitMinZoom = () => {
+                const z = map.getBoundsZoom(WORLD, true);
+                map.setMinZoom(z);
+                if (map.getZoom() < z) map.setZoom(z);
+            };
+            fitMinZoom();
+
+            // The map box grows on hover and in the results popup. Leaflet doesn't notice CSS resizes,
+            // which made clicks land in the wrong place. Re-measure whenever the box changes size.
+            if (window.ResizeObserver) {
+                new ResizeObserver(() => { map.invalidateSize({ pan: false }); fitMinZoom(); }).observe(document.getElementById('guess-map'));
+            }
+
+            map.on('click', e => {
+                if (isDone) return;
+                const ll = e.latlng.wrap();                       // fold any out-of-range longitude back into -180..180
+                if (ll.lat > 85.0511 || ll.lat < -85.0511) return;
+                if (myMarker) map.removeLayer(myMarker);
+                myMarker = L.circleMarker(ll, { color: '#ef4444', radius: 6, fillOpacity: 1, interactive: false }).addTo(map);
+            });
+        }
+
+        function updateMultiplierUI() {
+            if (isDone) return;
+            let elapsed = (Date.now() - roundStartTime) / 1000;
+            let mult = Math.max(1.0, 1.5 - Math.floor(elapsed / 10) * 0.1);
+            document.getElementById('multiplier-display').innerText = `Time Bonus: ${mult.toFixed(1)}x`;
+        }
+
+        function forceTimeoutGuess() {
+            if (!isDone && myMarker) return handleAction();
+            if (isDone) return; isDone = true;
+            if (!(isHost && isHostTV)) {
+                let btn = document.getElementById('action-btn');
+                btn.innerText = "TIME UP!"; btn.style.background = '#ef4444'; btn.style.color = 'white'; btn.disabled = true;
+            }
+            let guessData = { timeout: true, elapsed: maxTimer };
+            if (isHost) {
+                if (!isHostTV) playersData[myId].guess = guessData;
+                checkAllGuessed();
+            } else {
+                if(serverConnection) serverConnection.send({ type: 'SUBMIT_GUESS', guess: guessData });
+            }
+        }
+        
+        function forceSPTimeoutGuess() {
+            if (!isDone && myMarker) return handleAction();
+            if (isDone) return; isDone = true;
+            document.getElementById('action-btn').innerText = "TIME UP!";
+            document.getElementById('action-btn').style.background = '#ef4444';
+            document.getElementById('action-btn').style.color = 'white';
+            document.getElementById('dist-text').innerText = `Time's Up! (+0 pts | 1.0x)`; spResults.push({ dist: null, pts: 0 });
+            actualCircle = L.circleMarker([actualLoc.lat, actualLoc.lng], { color: '#22c55e', radius: 8, fillOpacity: 0.9 }).addTo(map);
+            map.invalidateSize(); map.setView([actualLoc.lat, actualLoc.lng], 4);
+            const btn = document.getElementById('action-btn');
+            btn.innerText = currentRound >= maxRounds ? "FINISH MATCH" : "NEXT ROUND";
+            btn.style.background = '#2563eb'; btn.style.color = 'white';
+        }
+
+        function handleAction() {
+            if (isDone) {
+                if (!isMultiplayer) {
+                    if (currentRound >= maxRounds) return customAlert("Match Complete!", spSummary(), () => executeQuit());
+                    currentRound++;
+                    getUniqueLocation((loc) => { actualLoc = loc; resetUIForNewRound(); loadView(); });
+                } return;
+            }
+            if (!myMarker) return customAlert("No Selection", "Please drop a pin on the map first!");
+            isDone = true;
+            clearInterval(roundTimer); viewRetries = 0;
+            document.getElementById('timer-display').classList.add('hidden');
+            let g = myMarker.getLatLng(); g.hint = hintUsed;
+            let elapsed = (Date.now() - roundStartTime) / 1000;
+
+            if (isMultiplayer) {
+                const btn = document.getElementById('action-btn');
+                btn.innerText = "WAITING FOR OTHERS..."; btn.style.background = '#eab308'; btn.style.color = 'black';
+                let guessData = { lat: g.lat, lng: g.lng, elapsed: elapsed, hint: hintUsed };
+                if (isHost) { playersData[myId].guess = guessData; checkAllGuessed(); } 
+                else { serverConnection.send({ type: 'SUBMIT_GUESS', guess: guessData }); }
+            } else {
+                let dist = (g.distanceTo(L.latLng(actualLoc.lat, actualLoc.lng)) / 1000).toFixed(1);
+                let baseScore = Math.max(0, Math.round(5000 * Math.exp(-dist / 2000)));
+                let mult = Math.max(1.0, 1.5 - Math.floor(elapsed / 10) * 0.1);
+                let roundScore = Math.round(baseScore * mult * (g.hint ? 0.8 : 1));
+                totalScoreLocal += roundScore; spResults.push({ dist: dist, pts: roundScore });
+                document.getElementById('dist-text').innerText = `You were ${dist} km away! (+${roundScore} pts | ${mult.toFixed(1)}x)`;
+                document.getElementById('score-text').innerHTML = `${totalScoreLocal.toLocaleString()} <span style="font-size: 14px; color: #64748b;">pts</span>`;
+                actualCircle = L.circleMarker([actualLoc.lat, actualLoc.lng], { color: '#22c55e', radius: 8, fillOpacity: 0.9 }).addTo(map);
+                let line = L.polyline([[g.lat, g.lng], [actualLoc.lat, actualLoc.lng]], {color: '#ef4444', weight: 2, dashArray: '5, 5'}).addTo(map);
+                line.bindTooltip(`📏 ${Number(dist).toLocaleString()} km`, { permanent: true, direction: 'center', className: 'player-tooltip' }).openTooltip();
+                resultLines.push(line);
+                map.invalidateSize(); map.fitBounds(new L.featureGroup([myMarker, actualCircle]).getBounds().pad(0.5));
+                const btn = document.getElementById('action-btn');
+                btn.innerText = currentRound >= maxRounds ? "FINISH MATCH" : "NEXT ROUND";
+                btn.style.background = '#2563eb'; btn.style.color = 'white';
+            }
+        }
+
+        function triggerGrandReveal(actual, finalPlayersData) {
+            clearInterval(roundTimer);
+            document.getElementById('timer-display').classList.add('hidden');
+            playersData = finalPlayersData; 
+            updateInGameLeaderboard();
+            
+            document.getElementById('guess-map-container').classList.add('expanded-container');
+            document.getElementById('map-dark-overlay').style.display = 'block';
+            document.getElementById('guess-map').classList.remove('hidden');
+            document.getElementById('guess-map').classList.add('expanded-map');
+            
+            if (isHost && isHostTV) {
+                document.getElementById('guess-map').style.setProperty('left', '62%', 'important');
+                document.getElementById('guess-map').style.setProperty('width', '68vw', 'important');
+            } else {
+                document.getElementById('guess-map').style.removeProperty('left');
+                document.getElementById('guess-map').style.removeProperty('width');
+            }
+            
+            map.invalidateSize();
+            actualCircle = L.circleMarker([actual.lat, actual.lng], { color: '#22c55e', radius: 10, fillOpacity: 1 }).addTo(map);
+            let group = [actualCircle];
+            let colors = ['#ef4444', '#3b82f6', '#eab308', '#a855f7', '#f97316', '#06b6d4', '#ec4899', '#84cc16', '#6366f1', '#14b8a6'];
+            let cIdx = 0;
+
+            for (let id in playersData) {
+                let p = playersData[id];
+                if (p.isTV) continue;
+                if (p.guess && !p.guess.timeout) {
+                    let col = id === myId ? '#ef4444' : colors[cIdx++ % colors.length];
+                    let m = L.circleMarker([p.guess.lat, p.guess.lng], { color: col, radius: 6, fillOpacity: 1 }).addTo(map);
+                    m.bindTooltip(`<b>${esc(p.name)}</b><br>${p.guess.dist} km<br>+${p.guess.roundScore} pts`, { permanent: true, direction: 'top', className: 'player-tooltip' }).openTooltip();
+                    let line = L.polyline([[p.guess.lat, p.guess.lng], [actual.lat, actual.lng]], {color: col, weight: 2, dashArray: '5, 5'}).addTo(map);
+                    line.bindTooltip(`📏 ${Number(p.guess.dist).toLocaleString()} km`, { permanent: true, direction: 'center', className: 'player-tooltip' }).openTooltip();
+                    resultMarkers.push(m); resultLines.push(line); group.push(m);
+                }
+            }
+
+            if (group.length > 1) map.fitBounds(new L.featureGroup(group).getBounds().pad(0.1));
+            else map.setView([actual.lat, actual.lng], 4);
+            
+            if (document.getElementById('action-btn')) document.getElementById('action-btn').style.display = 'none';
+            document.getElementById('dist-text').innerText = `Round Complete!`;
+
+            if (isHost) {
+                document.getElementById('host-next-btn').style.display = 'block';
+                if (currentRound >= maxRounds) {
+                    document.getElementById('host-next-btn').innerText = "SHOW FINAL STANDINGS ➔";
+                    document.getElementById('host-next-btn').onclick = hostShowFinalLeaderboard;
+                } else {
+                    document.getElementById('host-next-btn').innerText = "Host: Next Round ➔";
+                    document.getElementById('host-next-btn').onclick = hostProceedToNextRound;
+                }
+            }
+        }
+
+        function resetUIForNewRound() {
+            isDone = false; roundResolved = false; hintUsed = false; viewFailed = false; document.getElementById('reroll-btn').classList.add('hidden'); roundStartTime = Date.now(); updateMultiplierUI();
+            document.getElementById('guess-map-container').classList.remove('expanded-container');
+            document.getElementById('guess-map-container').style.display = 'flex';
+            document.getElementById('map-dark-overlay').style.display = 'none';
+            document.getElementById('guess-map').classList.remove('expanded-map');
+            document.getElementById('guess-map').style.removeProperty('left');
+            document.getElementById('guess-map').style.removeProperty('width');
+            setTimeout(() => { if (map) map.invalidateSize(); }, 50);
+            document.getElementById('host-next-btn').style.display = 'none';
+            { const rw = document.getElementById('reroll-wrap'); if (rw) rw.style.left = (isHost && isHostTV) ? '390px' : '30px'; }
+            
+            if (isHost && isHostTV) {
+                document.getElementById('standard-hud-pane').classList.add('hidden');
+                document.getElementById('tv-leaderboard-panel').classList.remove('hidden');
+                document.getElementById('tv-round-text').innerText = `ROUND ${currentRound} / ${maxRounds}`;
+                document.getElementById('tv-player-count').innerText = Object.values(playersData).filter(p => !p.isTV).length;
+                document.getElementById('guess-map').classList.add('hidden');
+                document.getElementById('guess-map-container').style.display = 'none';
+            } else {
+                document.getElementById('standard-hud-pane').classList.remove('hidden');
+                document.getElementById('tv-leaderboard-panel').classList.add('hidden');
+                document.getElementById('guess-map').classList.remove('hidden');
+                document.getElementById('guess-map-container').style.display = 'flex';
+                let ab = document.getElementById('action-btn');
+                ab.style.display = 'block'; ab.innerText = "LOCK GUESS"; ab.style.background = "white"; ab.style.color = "black"; ab.disabled = false; ab.onclick = handleAction;
+                document.getElementById('dist-text').innerText = "Make your guess...";
+            }
+            
+            if (myMarker) map.removeLayer(myMarker); 
+            if (actualCircle) map.removeLayer(actualCircle);
+            resultMarkers.forEach(m => map.removeLayer(m));
+            resultLines.forEach(l => map.removeLayer(l));
+            myMarker = null; actualCircle = null; resultMarkers = []; resultLines = [];
+            if (map) map.setView([20, 0], Math.max(map.getMinZoom(), 2));
+            document.getElementById('round-text').innerText = `Round ${currentRound} / ${maxRounds}`;
+            clearInterval(roundTimer);
+            
+            if (isMultiplayer) {
+                if (maxTimer > 0) {
+                    timeLeft = maxTimer; document.getElementById('timer-display').innerText = timeLeft; document.getElementById('timer-display').classList.remove('hidden');
+                } else { document.getElementById('timer-display').classList.add('hidden'); }
+                
+                roundTimer = setInterval(() => {
+                    if (maxTimer > 0) { timeLeft--; document.getElementById('timer-display').innerText = timeLeft; }
+                    updateMultiplierUI();
+                    if (maxTimer > 0 && timeLeft <= 0) { clearInterval(roundTimer); if (!isDone) forceTimeoutGuess(); }
+                }, 1000);
+            } else {
+                if (maxTimer > 0) {
+                    timeLeft = maxTimer; document.getElementById('timer-display').innerText = timeLeft; document.getElementById('timer-display').classList.remove('hidden');
+                } else { document.getElementById('timer-display').classList.add('hidden'); }
+                document.getElementById('score-text').innerHTML = `${totalScoreLocal.toLocaleString()} <span style="font-size: 14px; color: #64748b;">pts</span>`;
+                roundTimer = setInterval(() => {
+                    if (maxTimer > 0) { timeLeft--; document.getElementById('timer-display').innerText = timeLeft; }
+                    updateMultiplierUI();
+                    if (maxTimer > 0 && timeLeft <= 0) { clearInterval(roundTimer); if (!isDone) forceSPTimeoutGuess(); }
+                }, 1000);
+            }
+        }
+
+        function updateInGameLeaderboard() {
+            let arr = Object.entries(playersData).filter(([id, p]) => !p.isTV).map(([id, p]) => ({ ...p, _id: id })).sort((a, b) => b.score - a.score);
+            let list = document.getElementById('live-lb-list');
+            list.innerHTML = "";
+            let top5 = arr.slice(0, 5);
+            top5.forEach(p => {
+                let isMe = p._id === myId;
+                list.innerHTML += `<div style="display:flex; justify-content:space-between;">
+                    <span style="color:${isMe ? '#eab308':'white'}; font-weight:bold;">${esc(p.name)}</span>
+                    <span style="font-family:monospace; color:#cbd5e1; margin-left: 15px;">${p.score.toLocaleString()}</span>
+                </div>`;
+            });
+
+            if (isHost && isHostTV) {
+                let tvList = document.getElementById('tv-live-list');
+                if (tvList) {
+                    tvList.innerHTML = "";
+                    arr.forEach((p, idx) => {
+                        let isTop3 = idx < 3;
+                        let boxBg = isTop3 ? "background: rgba(234, 179, 8, 0.15); border-color: rgba(234, 179, 8, 0.3);" : "background: rgba(255,255,255,0.03); border-color: rgba(255,255,255,0.08);";
+                        let numColor = idx === 0 ? "text-yellow-400" : idx === 1 ? "text-slate-300" : idx === 2 ? "text-amber-500" : "text-slate-400";
+                        tvList.innerHTML += `
+                            <div style="${boxBg}" class="flex justify-between items-center p-2.5 rounded-lg border text-base font-bold">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <span class="${numColor} text-lg w-5 text-center">${idx + 1}</span>
+                                    <span class="text-white truncate pr-1">${esc(p.name)}</span>
+                                </div>
+                                <span class="font-mono text-blue-400 text-sm shrink-0">${p.score.toLocaleString()}</span>
+                            </div>`;
+                    });
+                }
+            }
+
+            if (playersData[myId] && !isHostTV) {
+                document.getElementById('score-text').innerHTML = `${playersData[myId].score.toLocaleString()} <span style="font-size: 14px; color: #64748b;">pts</span>`;
+            }
+        }
+
+        function showFinalLeaderboardMP(data) {
+            gameInProgress = false;
+            hideAllMenus();
+            document.getElementById('game-ui').classList.add('hidden');
+            document.getElementById('tv-leaderboard-panel').classList.add('hidden');
+            document.getElementById('map-dark-overlay').style.display = 'none';
+            document.getElementById('guess-map').classList.remove('expanded-map');
+            document.getElementById('final-lb-menu').classList.remove('hidden');
+
+            let arr = Object.entries(data).filter(([id, p]) => !p.isTV).map(([id, p]) => ({ ...p, _id: id })).sort((a,b) => b.score - a.score);
+            let podiumDiv = document.getElementById('podium-container');
+            let listDiv = document.getElementById('final-lb-list');
+            podiumDiv.innerHTML = ""; listDiv.innerHTML = "";
+
+            let first = arr[0] || null;
+            let second = arr[1] || null;
+            let third = arr[2] || null;
+            let podiumHTML = "";
+
+            if (second) {
+                podiumHTML += `
+                    <div class="flex flex-col items-center w-32 shrink-0">
+                        <span class="text-slate-300 font-bold truncate text-center w-full text-sm mb-0.5">${esc(second.name)}</span>
+                        <span class="text-xs text-slate-400 font-mono mb-1.5">${second.score.toLocaleString()}</span>
+                        <div class="w-full rounded-t-lg flex items-center justify-center text-white font-black text-2xl" style="height: 90px; background: linear-gradient(0deg, #334155 0%, #64748b 100%); border: 2px solid #94a3b8; border-bottom: none;">2</div>
+                    </div>`;
+            } else { podiumHTML += `<div class="w-32"></div>`; }
+
+            if (first) {
+                podiumHTML += `
+                    <div class="flex flex-col items-center w-36 shrink-0">
+                        <span class="text-2xl mb-0.5 animate-bounce">👑</span>
+                        <span class="text-yellow-400 font-black truncate text-center w-full text-base mb-0.5">${esc(first.name)}</span>
+                        <span class="text-xs text-yellow-500 font-mono mb-1.5">${first.score.toLocaleString()}</span>
+                        <div class="w-full rounded-t-lg flex items-center justify-center text-slate-900 font-black text-4xl" style="height: 130px; background: linear-gradient(0deg, #ca8a04 0%, #facc15 100%); border: 3px solid #fef08a; border-bottom: none; box-shadow: 0 0 15px rgba(250, 204, 21, 0.3);">1</div>
+                    </div>`;
+            }
+
+            if (third) {
+                podiumHTML += `
+                    <div class="flex flex-col items-center w-32 shrink-0">
+                        <span class="text-amber-600 font-bold truncate text-center w-full text-sm mb-0.5">${esc(third.name)}</span>
+                        <span class="text-xs text-amber-700 font-mono mb-1.5">${third.score.toLocaleString()}</span>
+                        <div class="w-full rounded-t-lg flex items-center justify-center text-white font-black text-xl" style="height: 70px; background: linear-gradient(0deg, #78350f 0%, #b45309 100%); border: 2px solid #d97706; border-bottom: none;">3</div>
+                    </div>`;
+            } else { podiumHTML += `<div class="w-32"></div>`; }
+
+            podiumDiv.innerHTML = podiumHTML;
+            
+            arr.forEach((p, index) => {
+                let medal = index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : `${index + 1}.`;
+                let isMe = p._id === myId;
+                listDiv.innerHTML += `
+                    <div class="lb-row">
+                        <span style="font-weight: bold; color: ${isMe ? '#eab308' : 'white'};">${medal} ${esc(p.name)}</span>
+                        <span style="font-family: monospace; color: #cbd5e1;">${p.score.toLocaleString()} pts</span>
+                    </div>`;
+            });
+
+            if (isHost) document.getElementById('play-again-btn').classList.remove('hidden');
+            else document.getElementById('play-again-btn').classList.add('hidden');
+        }
+
+        function quitToMenu(force = false) {
+            if (force) executeQuit();
+            else customConfirm("Leave Match?", "Are you sure you want to return to the main menu?", executeQuit);
+        }
+
+        const REACTS = ['👍', '😂', '😮', '🔥', '👏'];
+        const lastChatFrom = {};
+        function showBanner(t) { const b = document.getElementById('conn-banner'); b.innerText = t; b.classList.remove('hidden'); }
+        function hideBanner() { document.getElementById('conn-banner').classList.add('hidden'); }
+        function setChatVisible(on) { document.getElementById('chat-box').classList.toggle('hidden', !on); if (!on) document.getElementById('chat-log').innerHTML = ''; }
+
+        function showHint() {
+            if (isDone || !actualLoc) return;
+            hintUsed = true;
+            customAlert('💡 Hint', `This location is in ${actualLoc.country || 'an unknown country'}.\n\nUsing a hint costs 20% of this round's score.`);
+        }
+
+        function sendChat(text, kind = 'text') {
+            text = String(text || '').trim().slice(0, 120);
+            if (!text || !isMultiplayer) return;
+            if (kind === 'react' && !REACTS.includes(text)) return;
+            if (isHost) handleChat('host', { text, kind });
+            else if (serverConnection && serverConnection.open) serverConnection.send({ type: 'CHAT', text, kind });
+        }
+        function handleChat(id, data) {                       // host only: validate, rate-limit, relay
+            const pd = playersData[id]; if (!pd) return;
+            const now = Date.now(); if (now - (lastChatFrom[id] || 0) < 600) return; lastChatFrom[id] = now;
+            const text = String(data.text || '').trim().slice(0, 120);
+            const kind = data.kind === 'react' ? 'react' : 'text';
+            if (!text || (kind === 'react' && !REACTS.includes(text))) return;
+            broadcastState('CHAT_MSG', { name: pd.name, text, kind });
+            showChat({ name: pd.name, text, kind });
+        }
+        function showChat(m) {
+            if (m.kind === 'react') {
+                const e = document.createElement('div'); e.textContent = m.text;
+                e.style.cssText = `position:fixed;bottom:90px;left:${10 + Math.random() * 80}%;font-size:44px;z-index:25000;pointer-events:none;animation:floatUp 2.2s ease-out forwards;`;
+                document.body.appendChild(e); setTimeout(() => e.remove(), 2300);
+            }
+            const log = document.getElementById('chat-log'), d = document.createElement('div');
+            d.innerHTML = `<b style="color:#38bdf8">${esc(m.name)}</b>: ${esc(m.text)}`;
+            log.appendChild(d); while (log.children.length > 60) log.removeChild(log.firstChild);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        function wireGuestConn(conn) {
+            conn.on('data', guestDataHandler);
+            conn.on('close', () => { if (conn !== serverConnection || noRejoin) return; startRejoin(); });
+        }
+        function startRejoin() {
+            if (rejoining) return; rejoining = true;
+            let tries = 0;
+            showBanner('⚠️ Connection lost - reconnecting...');
+            const attempt = () => {
+                if (noRejoin) return;
+                if (++tries > 8) { rejoining = false; hideBanner(); return customAlert('Disconnected', 'Could not reconnect to the host.', () => executeQuit()); }
+                try { if (peer) peer.destroy(); } catch (e) {}
+                peer = new Peer();
+                let done = false;
+                const retry = () => { if (done) return; done = true; setTimeout(attempt, 3000); };
+                peer.on('error', retry);
+                peer.on('open', id => {
+                    myId = id;
+                    const c = peer.connect(joinCode, { reliable: true });
+                    serverConnection = c;
+                    c.on('open', () => { if (done) return; done = true; rejoining = false; hideBanner(); wireGuestConn(c); c.send({ type: 'JOIN', name: myName, token: rejoinToken }); });
+                    setTimeout(() => { if (!c.open) retry(); }, 6000);
+                });
+            };
+            attempt();
+        }
+
+        function executeQuit() {
+            noRejoin = true; rejoining = false; hideBanner(); setChatVisible(false); hostTokens = {};
+            locToken++;                       // cancel any in-flight Street View search
+            clearInterval(roundTimer);
+            if (serverConnection) { const sc = serverConnection; serverConnection = null; try { sc.close(); } catch (e) {} }
+            if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+            guestConnections = {}; playersData = {};
+            isMultiplayer = false; isHost = false; isHostTV = false; myId = "";
+            gameInProgress = false; roundResolved = false; roundLoading = false; isDone = false;
+            document.getElementById('game-ui').classList.add('hidden');
+            document.getElementById('tv-leaderboard-panel').classList.add('hidden');
+            document.getElementById('standard-hud-pane').classList.remove('hidden');
+            document.getElementById('host-next-btn').style.display = 'none';
+            document.getElementById('map-dark-overlay').style.display = 'none';
+            document.getElementById('guess-map').classList.remove('expanded-map');
+            document.getElementById('guess-map-container').classList.remove('expanded-container');
+            document.getElementById('pano-frame').style.display = 'none';
+            document.getElementById('pano-frame').src = 'about:blank';
+            document.getElementById('admin-panel').classList.add('hidden'); isAdmin = false; secretCodeTracker = "";
+            hideAllMenus();
+            document.getElementById('main-menu').classList.remove('hidden');
+        }
+        try { const sv = JSON.parse(localStorage.getItem('geoworld_sp') || '{}'); ['sp-region','sp-rounds','sp-timer','sp-mode'].forEach(id => { if (sv[id]) document.getElementById(id).value = sv[id]; }); } catch (e) {}
+        document.getElementById('chat-input').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { sendChat(e.target.value); e.target.value = ''; } });
+    </script>
+</body>
+</html>

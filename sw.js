@@ -1,8 +1,6 @@
-const VERSION = '2.4';     // must match APP_VERSION in index.html
+const VERSION = '2.6';     // must match APP_VERSION in index.html
 const CACHE = 'games-v2';  // must match CACHE_NAME in index.html
 const bc = new BroadcastChannel('games-sync');
-let syncing = false;
-let lastProgress = null;
 
 // ---------- Internet access list ----------
 // The game library sends the list (ONLINE_ALLOWED in index.html). It is saved so it survives restarts.
@@ -90,9 +88,20 @@ self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
       .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(dropStaleWorkerCopy)
       .then(() => self.clients.claim())
   );
 });
+
+// Older workers could save a copy of sw.js itself, which would hide new versions from the update check
+async function dropStaleWorkerCopy() {
+  try {
+    const c = await caches.open(CACHE);
+    for (const r of await c.keys()) {
+      if (new URL(r.url).pathname.endsWith('/sw.js')) await c.delete(r);
+    }
+  } catch (err) {}
+}
 
 // ---------- Serving files ----------
 self.addEventListener('fetch', e => {
@@ -100,6 +109,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;   // always straight from the network
 
   // Tiny test page the game library uses to check (and wake) this worker
   if (url.pathname.endsWith('/__sw-ping')) {
@@ -214,120 +224,126 @@ self.addEventListener('message', e => {
     return;
   }
 
-  if (d.type === 'sync' && Array.isArray(d.online)) {
+  // The online list (which games may use the internet)
+  if (d.type === 'online-list' && Array.isArray(d.online)) {
     e.waitUntil(saveAllowed(d.online));
   }
 
-  if (d.type === 'sync' && Array.isArray(d.games) && d.base) {
-    e.waitUntil(syncAll(d.games, d.base));
+  // "Clear saved games": delete every saved game file (the launcher and the online list are kept)
+  if (d.type === 'clear-saved') {
+    e.waitUntil(clearSaved());
+  }
+
+  // Play was pressed: download just that one game (and the files it needs)
+  if (d.type === 'fetch-game' && typeof d.game === 'string' && typeof d.base === 'string') {
+    e.waitUntil(fetchGame(d.game, d.base));
   }
 });
 
-// ---------- Automatic background download ----------
-async function runPool(list, size, fn) {
-  const queue = [...list];
-  const worker = async () => {
-    while (queue.length) {
-      const item = queue.shift();
-      await fn(item);
+// ---------- Clear saved games ----------
+async function clearSaved() {
+  let n = 0;
+  try {
+    const cache = await caches.open(CACHE);
+    for (const r of await cache.keys()) {
+      try {
+        if (new URL(r.url).pathname.includes('/offline/')) { await cache.delete(r); n++; }
+      } catch (err) {}
     }
-  };
-  const workers = [];
-  for (let i = 0; i < size; i++) workers.push(worker());
-  await Promise.all(workers);
+  } catch (err) {}
+  bc.postMessage({ type: 'cleared', count: n });
 }
 
-async function syncAll(games, base) {
-  if (syncing) {
-    if (lastProgress) bc.postMessage(lastProgress); // a second window joined: send it the latest progress
-    return;
-  }
-  syncing = true;
-  lastProgress = null;
+// ---------- Download one game when Play is pressed ----------
+const inFlight = new Map();   // game -> promise, so pressing Play twice does not download twice
 
-  const cache = await caches.open(CACHE);
-  const scopePath = new URL(self.registration.scope).pathname;
-  const urlOf = n => base + encodeURIComponent(n) + '.html';
+function fetchGame(name, base) {
+  if (inFlight.has(name)) return inFlight.get(name);
+  const p = doFetchGame(name, base).finally(() => inFlight.delete(name));
+  inFlight.set(name, p);
+  return p;
+}
 
-  // Split into games that still need downloading and games already saved
-  const need = [], have = [];
-  for (const n of games) {
-    ((await cache.match(cleanKey(urlOf(n)))) ? have : need).push(n);
-  }
-
-  const startedAt = Date.now();
-  const ctx = { bytes: 0 };
-  const total = need.length;
-  let done = 0;
-
-  // "saved" tells the game library which games are already on the device
-  bc.postMessage({ type: 'start', total: total, cached: have.length, startedAt: startedAt, saved: have });
-
+async function doFetchGame(name, base) {
+  const result = { type: 'fetched', name: name, ok: false, missing: false, already: false, bytes: 0 };
   try {
-    // 1) New games first, so the progress bar and time estimate reflect real downloads
-    await runPool(need, 6, async name => {
-      let good = false;
-      try { good = await grab(cache, urlOf(name), new Set(), 0, scopePath, ctx); } catch (err) {}
-      done++;
-      bc.postMessage({ type: 'game', name: name, ok: good });
-      lastProgress = { type: 'progress', done: done, total: total, bytes: ctx.bytes, startedAt: startedAt };
-      bc.postMessage(lastProgress);
-    });
+    // Only download from this site, and only a plain game name (no folders)
+    if (new URL(base).origin !== location.origin || /[\/\\]/.test(name)) throw new Error('bad request');
+    const cache = await caches.open(CACHE);
+    const scopePath = new URL(self.registration.scope).pathname;
+    const key = cleanKey(base + encodeURIComponent(name) + '.html');
+    // A "fully saved" marker is written only after the game and all its files are saved
+    const marker = new URL('__saved/' + encodeURIComponent(name), base).href;
 
-    // 2) Quietly make sure already-saved games have all their extra files
-    await runPool(have, 6, async name => {
-      try { await grab(cache, urlOf(name), new Set(), 0, scopePath, ctx); } catch (err) {}
-    });
-  } finally {
-    syncing = false;
-    lastProgress = null;
-  }
-
-  // Report exactly which games are saved, so the game library does not have to look in storage itself
-  const saved = [];
-  for (const n of games) {
-    try { if (await cache.match(cleanKey(urlOf(n)))) saved.push(n); } catch (err) {}
-  }
-  bc.postMessage({
-    type: 'done',
-    ok: saved.length,
-    failed: games.length - saved.length,
-    total: games.length,
-    bytes: ctx.bytes,
-    saved: saved
-  });
+    if ((await cache.match(marker)) && (await cache.match(key))) {
+      // Already saved completely: download nothing
+      result.ok = true;
+      result.already = true;
+    } else {
+      const ctx = { bytes: 0, done: 0, found: 0, failed: 0, rootStatus: 0, onProgress: null };
+      ctx.onProgress = () => bc.postMessage({
+        type: 'fetch-progress', name: name, done: ctx.done, found: ctx.found, bytes: ctx.bytes
+      });
+      // The game page itself is saved LAST, so an interrupted download is never mistaken for a finished one.
+      // Files that were already saved are skipped, so a retry only fetches what is missing.
+      await grab(cache, key, new Set(), 0, scopePath, ctx, true);
+      if (ctx.rootStatus === 404) result.missing = true;
+      else result.ok = !!(await cache.match(key));
+      if (result.ok) await cache.put(marker, new Response('1'));
+      result.bytes = ctx.bytes;
+    }
+  } catch (err) {}
+  bc.postMessage(result);
 }
 
 // Save a file, then save the files it references (scripts, images, css, audio...)
-async function grab(cache, url, seen, depth, scopePath, ctx) {
+async function grab(cache, url, seen, depth, scopePath, ctx, defer) {
   const key = cleanKey(url);
   if (seen.has(key) || seen.size > 400) return true;
   seen.add(key);
+  ctx.found++;
+  if (ctx.onProgress) ctx.onProgress();
+  try {
+    return await grabOne(cache, key, seen, depth, scopePath, ctx, defer);
+  } finally {
+    ctx.done++;
+    if (ctx.onProgress) ctx.onProgress();
+  }
+}
 
+async function grabOne(cache, key, seen, depth, scopePath, ctx, defer) {
   let res = await cache.match(key);
+  let pending = null;
+  let noLen = false;
   if (!res) {
     try {
       const r = await fetch(key);
+      if (depth === 0) ctx.rootStatus = r.status;
       if (!r.ok) return false;
       const len = parseInt(r.headers.get('content-length') || '0', 10);
-      if (len) ctx.bytes += len;
-      await cache.put(key, r.clone());
+      if (len) ctx.bytes += len; else noLen = true;
+      if (defer) pending = r.clone(); else await cache.put(key, r.clone());
       res = r;
     } catch (err) {
+      ctx.failed++;          // the connection dropped: this game is not completely saved
       return false;
     }
   }
 
-  if (depth >= 4) return true;
+  let ok = true;
   const type = res.headers.get('content-type') || '';
-  if (!/html|css|javascript|ecmascript/i.test(type)) return true;
-
-  let text = '';
-  try { text = await res.text(); } catch (err) { return true; }
-
-  const refs = findRefs(text, key, scopePath);
-  await Promise.all(refs.map(r => grab(cache, r, seen, depth + 1, scopePath, ctx).catch(() => false)));
-  return true;
+  if (depth < 4 && /html|css|javascript|ecmascript/i.test(type)) {
+    let text = null;
+    try { text = await res.text(); } catch (err) {}
+    if (text !== null) {
+      if (noLen) ctx.bytes += text.length;
+      const refs = findRefs(text, key, scopePath);
+      await Promise.all(refs.map(r => grab(cache, r, seen, depth + 1, scopePath, ctx, false).catch(() => false)));
+    }
+  }
+  // Save the game page itself only if every file arrived (otherwise it would look finished)
+  if (pending && !(depth === 0 && ctx.failed)) await cache.put(key, pending);
+  return ok;
 }
 
 function findRefs(text, baseUrl, scopePath) {
